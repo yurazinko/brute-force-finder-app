@@ -12,14 +12,7 @@
                         mark_as_read_quick_search_path(quick_search_token, url_hash: result.url_hash)
                       end
                     else
-                      result_path(
-                        result,
-                        status: params[:status],
-                        current_tab: current_tab,
-                        d: params[:d],
-                        show_acknowledged: params[:show_acknowledged],
-                        show_less_relevant: params[:show_less_relevant]
-                      )
+                      mark_as_read_result_path(result)
                     end
 
   engine = result.engine.presence || "N/A"
@@ -37,6 +30,7 @@
 
 <div id="<%= card_id %>"
      data-controller="<%= quick_search ? 'read-status' : 'read-status result-card' %>"
+     data-read-status-current-status-value="<%= result.status %>"
      <% if quick_search %>
        data-quick-result="true"
        data-relevance-score="<%= score %>"
@@ -45,7 +39,6 @@
      <% else %>
        data-result-card-id="<%= result.id %>"
        data-read-status-url-value="<%= result_path(result) %>"
-       data-read-status-current-status-value="<%= result.status %>"
      <% end %>
      class="p-4 sm:p-5 border border-breeze-border/80 rounded-xl hover:border-breeze-accent/50 hover:bg-breeze-view/40 transition-all bg-breeze-bg/40 flex flex-col gap-3 shadow-xs <%= 'opacity-50 duration-500' if should_dim %>">
 
@@ -67,7 +60,6 @@
         target="_blank"
         rel="noopener"
         data-turbo="false"
-        data-action="click->read-status#markAsRead contextmenu->read-status#markAsRead auxclick->read-status#markAsRead"
         data-current-tab="<%= current_tab %>"
         data-read-url="<%= read_status_url %>"
         data-read-status="<%= result.status %>"
@@ -135,7 +127,27 @@
 
   <div class="mt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2.5 border-t border-breeze-border/60">
     <% unless quick_search %>
+
     <div class="flex flex-wrap items-center gap-2 order-2 sm:order-1 w-full sm:w-auto">
+      <% if %w[interesting watched garbage].include?(result.status) %>
+        <%= button_to result_path(result,
+                      "result[status]": :unread,
+                      "result[acknowledged]": false,
+                      status: params[:status],
+                      show_acknowledged: params[:show_acknowledged],
+                      d: params[:d],
+                      q: params[:q],
+                      sort: params[:sort],
+                      search_ids: params[:search_ids],
+                      search_id: @search&.id),
+                      method: :patch,
+                      form: { data: { action: "submit->result-card#appendVisibleIds" } },
+                      data: { turbo_stream: true },
+                      class: "text-xs font-medium bg-breeze-view hover:bg-breeze-border/40 text-breeze-muted hover:text-breeze-text border border-breeze-border px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer w-full sm:w-auto shadow-2xs" do %>
+          <span>↩️</span>
+          <span>Move to Inbox</span>
+        <% end %>
+      <% end %>
 
       <% unless result.status == "interesting" %>
         <%= button_to result_path(result,
@@ -174,26 +186,6 @@
                       class: "text-xs font-semibold bg-red-500/10 hover:bg-red-500/20 text-red-400 hover:text-red-300 border border-red-500/30 px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer w-full sm:w-auto shadow-2xs" do %>
           <span>🗑️</span>
           <span>Move to Trash</span>
-        <% end %>
-      <% end %>
-
-      <% if %w[interesting watched garbage].include?(result.status) %>
-        <%= button_to result_path(result,
-                      "result[status]": :unread,
-                      "result[acknowledged]": false,
-                      status: params[:status],
-                      show_acknowledged: params[:show_acknowledged],
-                      d: params[:d],
-                      q: params[:q],
-                      sort: params[:sort],
-                      search_ids: params[:search_ids],
-                      search_id: @search&.id),
-                      method: :patch,
-                      form: { data: { action: "submit->result-card#appendVisibleIds" } },
-                      data: { turbo_stream: true },
-                      class: "text-xs font-medium bg-breeze-view hover:bg-breeze-border/40 text-breeze-muted hover:text-breeze-text border border-breeze-border px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer w-full sm:w-auto shadow-2xs" do %>
-          <span>↩️</span>
-          <span>Move to Inbox</span>
         <% end %>
       <% end %>
 
