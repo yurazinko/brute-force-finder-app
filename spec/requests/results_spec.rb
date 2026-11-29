@@ -110,37 +110,34 @@ RSpec.describe "Results", type: :request do
   end
 
   describe "GET /searches/:id" do
-    it "renders all four bulk actions above and below the Search result list" do
+    it "renders non-active bulk actions above and below the Search result list" do
       get search_path(search)
 
       expect(response).to have_http_status(:ok)
       assert_select "#bulk_actions_top", 1
       assert_select "#bulk_actions_bottom", 1
-      assert_select "#bulk_actions_top form[data-turbo='false']", 4
-      assert_select "#bulk_actions_bottom form[data-turbo='false']", 4
+      assert_select "#bulk_actions_top form[data-turbo='false']", 3
+      assert_select "#bulk_actions_bottom form[data-turbo='false']", 3
       assert_select "#bulk_actions_top select[data-bulk-actions-scope-select] option[value='visible']", 1
       assert_select "#bulk_actions_top select[data-bulk-actions-scope-select] option[value='all_matching']", 1
       assert_select "#bulk_actions_bottom select[data-bulk-actions-scope-select] option[value='visible']", 1
       assert_select "#bulk_actions_bottom select[data-bulk-actions-scope-select] option[value='all_matching']", 1
-      assert_select "#bulk_actions_top button[disabled]", text: /Inbox/
-      assert_select "#bulk_actions_bottom button[disabled]", text: /Inbox/
+      assert_select "#bulk_actions_top button", { count: 0, text: /Inbox/ }
+      assert_select "#bulk_actions_bottom button", { count: 0, text: /Inbox/ }
       %w[Reviewed Starred Trash].each do |label|
         assert_select "#bulk_actions_top button:not([disabled])", text: /#{Regexp.escape(label)}/
         assert_select "#bulk_actions_bottom button:not([disabled])", text: /#{Regexp.escape(label)}/
       end
-      %w[Inbox Reviewed Starred Trash].each do |label|
-        assert_select "#bulk_actions_top button", text: /#{Regexp.escape(label)}/
-        assert_select "#bulk_actions_bottom button", text: /#{Regexp.escape(label)}/
-      end
     end
 
-    it "disables the bulk action matching the currently selected tab" do
+    it "omits the bulk action matching the currently selected tab" do
       tabs = {
         nil => "unread",
         "watched" => "watched",
         "interesting" => "interesting",
         "garbage" => "garbage"
       }
+      all_statuses = %w[unread watched interesting garbage]
       bulk_containers = %w[bulk_actions_top bulk_actions_bottom]
 
       tabs.each do |tab_param, active_status|
@@ -151,17 +148,17 @@ RSpec.describe "Results", type: :request do
 
         bulk_containers.each do |container_id|
           forms = response.parsed_body.css("##{container_id} form")
-          states = forms.to_h do |form|
+          rendered_targets = forms.filter_map { |form| form.at_css('input[name="target_status"]')&.[]("value") }
+          disabled_states = forms.to_h do |form|
             target = form.at_css('input[name="target_status"]')&.[]("value")
             [target, form.at_css("button")&.key?("disabled")]
           end
 
-          expect(states).to eq(
-            "unread" => (active_status == "unread"),
-            "watched" => (active_status == "watched"),
-            "interesting" => (active_status == "interesting"),
-            "garbage" => (active_status == "garbage")
-          )
+          expected_targets = all_statuses.reject { |status| status == active_status }
+          expected_disabled = expected_targets.index_with { |_status| false }
+
+          expect(rendered_targets).to match_array(expected_targets)
+          expect(disabled_states).to eq(expected_disabled)
         end
       end
     end
@@ -173,7 +170,7 @@ RSpec.describe "Results", type: :request do
       assert_select "turbo-stream[action='replace'][target='bulk_actions_top']"
       assert_select "turbo-stream[action='replace'][target='bulk_actions_bottom']"
       assert_select "turbo-stream[action='replace'][target='results_pool']", 0
-      expect(response.body.scan('name="show_less_relevant" value="true"').size).to eq(8)
+      expect(response.body.scan('name="show_less_relevant" value="true"').size).to eq(6)
     end
   end
 
@@ -372,6 +369,7 @@ RSpec.describe "Results", type: :request do
             }
 
       expect(response).to have_http_status(:see_other)
+      expect(response).to redirect_to(search_path(search, show_less_relevant: "true"))
       expect(result.reload.status).to eq("unread")
       expect(result3.reload.status).to eq("garbage")
       expect(result3.reload.acknowledged).to be(true)
