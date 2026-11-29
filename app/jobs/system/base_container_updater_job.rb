@@ -22,6 +22,10 @@ module System
       end
     end
 
+    def self.rls_tenant_optional?
+      true
+    end
+
     private
 
     def before_recreate(_info); end

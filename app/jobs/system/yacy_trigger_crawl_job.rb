@@ -28,5 +28,9 @@ module System
         crawl_query_urls: crawl_query_urls
       )
     end
+
+    def self.rls_tenant_optional?
+      true
+    end
   end
 end

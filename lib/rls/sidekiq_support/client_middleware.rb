@@ -16,7 +16,10 @@ module Rls
         # scheduled by Results::VerificationJob). Inherit only the active database
         # tenant, never infer it from an arbitrary numeric job argument.
         tenant_id ||= current_database_tenant_id
+
         if tenant_id.blank?
+          return yield if rls_tenant_optional?(klass)
+
           raise MissingTenantContextError,
                 "RLS-scoped job #{klass.name} requires an explicit or active RLS tenant"
         end
@@ -43,6 +46,10 @@ module Rls
 
       def rls_scoped_worker?(klass)
         klass.ancestors.include?(Rls::SidekiqSupport)
+      end
+
+      def rls_tenant_optional?(klass)
+        klass.respond_to?(:rls_tenant_optional?) && klass.rls_tenant_optional?
       end
 
       # This is a declared parameter-name contract, not a numeric/shape heuristic.

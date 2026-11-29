@@ -13,6 +13,8 @@ module Rls
 
         user_id = job["rls_user_id"]
         if user_id.blank?
+          return yield if klass.respond_to?(:rls_tenant_optional?) && klass.rls_tenant_optional?
+
           raise MissingTenantContextError,
                 "Missing explicit rls_user_id in Sidekiq payload for #{worker.class.name}"
         end

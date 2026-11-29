@@ -12,6 +12,10 @@ module System
 
     BASE_DELAY_MINUTES = 3
 
+    def self.rls_tenant_optional?
+      true
+    end
+
     def perform
       Rails.logger.info("[Cron] Nightly scraping pipeline started.")
 
