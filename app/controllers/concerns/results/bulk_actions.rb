@@ -13,7 +13,7 @@ module Results
 
     BULK_RETURN_PARAM_KEYS = %i[status d q sort show_acknowledged show_less_relevant bulk_scope].freeze
 
-    def bulk_update
+    def perform_bulk_update
       return handle_missing_search unless @search
       return handle_invalid_bulk_action unless valid_bulk_target_status? && valid_bulk_scope?
 

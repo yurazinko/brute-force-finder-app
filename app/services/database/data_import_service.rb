@@ -19,15 +19,15 @@ module Database
       @import_succeeded = false
     end
 
-    def call(&progress_callback)
+    def call(&)
       return false unless validate_file_exists
 
       target_user_id = determine_target_user_id
       validate_upload_size!
       DataImport::AdvisoryLock.synchronize(target_user_id) do
-        import_file(target_user_id, &progress_callback)
+        import_file(target_user_id, &)
       end
-      complete_import(&progress_callback)
+      complete_import(&)
     rescue StandardError => e
       Rails.logger.error("[DataImportService] Critical failure: #{e.full_message}")
       raise
@@ -60,13 +60,13 @@ module Database
       Integer(id.to_s, 10)
     end
 
-    def import_file(target_user_id, &progress_callback)
+    def import_file(target_user_id, &)
       File.open(@file_path, "r") do |file|
         first_line = file.gets(MAX_NDJSON_LINE_BYTES + 1)
         raise ArgumentError, "Backup file is empty." if first_line.blank?
 
         header = parse_header(first_line)
-        importer = build_importer(header, target_user_id, &progress_callback)
+        importer = build_importer(header, target_user_id, &)
         if ndjson_header?(header)
           importer.call(file, header)
         else

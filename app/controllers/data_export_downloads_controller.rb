@@ -22,11 +22,11 @@ class DataExportDownloadsController < ApplicationController
   end
 
   def prepare_download_response(blob)
-    set_download_headers(blob)
+    init_download_headers(blob)
     self.response_body = stream_blob(blob)
   end
 
-  def set_download_headers(blob)
+  def init_download_headers(blob)
     response.headers["Content-Type"] = blob.content_type.presence || "application/octet-stream"
     response.headers["Content-Disposition"] = ActionDispatch::Http::ContentDisposition.format(
       disposition: "attachment",

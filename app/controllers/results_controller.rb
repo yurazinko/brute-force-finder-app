@@ -43,6 +43,8 @@ class ResultsController < ApplicationController
     head(update_success ? :no_content : :unprocessable_content)
   end
 
+  def bulk_update = perform_bulk_update
+
   private
 
   def find_result = @result = current_user.results.find(params.expect(:id))

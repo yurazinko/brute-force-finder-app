@@ -16,8 +16,8 @@ RSpec.configure do |config|
 
   config.before(:each, type: :system) do
     browser_candidates = [
-      ENV["BROWSER_PATH"],
-      ENV["CHROME_BIN"],
+      ENV.fetch("BROWSER_PATH", nil),
+      ENV.fetch("CHROME_BIN", nil),
       "/opt/chrome-for-testing/chrome",
       "/usr/bin/chromium",
       "/usr/bin/chromium-browser",
@@ -77,11 +77,11 @@ RSpec.configure do |config|
   # it explicitly so a real browser startup failure is diagnosable from RSpec.
   config.around(:each, type: :system) do |example|
     example.run
-  rescue Ferrum::ProcessTimeoutError => error
+  rescue Ferrum::ProcessTimeoutError => e
     warn "\n[Cuprite] Browser startup timed out."
     warn "[Cuprite] BROWSER_PATH=#{ENV['BROWSER_PATH'].inspect}"
     warn "[Cuprite] CUPRITE_PROCESS_TIMEOUT=#{ENV['CUPRITE_PROCESS_TIMEOUT'].inspect}"
-    warn "[Cuprite] Ferrum process output:\n#{error.output}"
+    warn "[Cuprite] Ferrum process output:\n#{e.output}"
     raise
   end
 end

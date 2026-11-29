@@ -60,6 +60,12 @@ class SearchesController < ApplicationController
     redirect_to searches_path, notice: "Search and all its results were successfully deleted."
   end
 
+  def activate = perform_activation
+
+  def toggle_pause = perform_toggle_pause
+
+  def complete = perform_completion
+
   private
 
   def import_quick_search_results

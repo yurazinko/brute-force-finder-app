@@ -4,19 +4,19 @@ module Searches
   module LifecycleActions
     extend ActiveSupport::Concern
 
-    def activate
+    def perform_activation
       activated = @search.activate_search!(params[:target_ids] || [])
       @search.reload if activated
       respond_to_activation(activated)
     end
 
-    def toggle_pause
+    def perform_toggle_pause
       paused = @search.paused?
       paused ? @search.resume! : @search.pause!
       respond_to_lifecycle_change(paused ? "Campaign resumed." : "Campaign paused.")
     end
 
-    def complete
+    def perform_completion
       @search.force_complete!
       respond_to_lifecycle_change("Campaign completed.")
     end

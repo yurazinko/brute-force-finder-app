@@ -7,13 +7,13 @@ module Rls
     class StaleTenantContextError < StandardError; end
 
     module ClassMethods
-      def with_rls_user(user_id)
+      def with_rls_user(user_id, &)
         tenant_id = normalize_tenant_id(user_id)
         connection = ActiveRecord::Base.connection
         stack = context_stack(connection)
         previous_value = prepare_connection_context(connection, stack)
 
-        run_in_tenant_context(connection, stack, tenant_id, previous_value) { yield }
+        run_in_tenant_context(connection, stack, tenant_id, previous_value, &)
       end
 
       def current_rls_user_id

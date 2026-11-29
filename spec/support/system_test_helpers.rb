@@ -35,9 +35,9 @@ module SystemTestAuthenticationHelpers
 
   def login_input(selector, field_name)
     page.find(selector, visible: true)
-  rescue Capybara::ElementNotFound => error
+  rescue Capybara::ElementNotFound => e
     inputs = page.all("input", visible: :all).map { |field| login_input_details(field) }
-    raise_login_input_error(selector, field_name, inputs, error)
+    raise_login_input_error(selector, field_name, inputs, e)
   end
 
   def login_input_details(field)
@@ -87,8 +87,8 @@ module SystemTestCampaignHelpers
     result_attributes = default_system_result_attributes.merge(attributes)
     result_attributes[:content] ||= "Ruby Rails backend developer role"
     Result.create!(result_attributes.merge(
-      { search: search, target: target }.merge(system_result_url_attributes(target))
-    ))
+                     { search: search, target: target }.merge(system_result_url_attributes(target))
+                   ))
   end
 
   private
@@ -163,7 +163,7 @@ module SystemTestQuickSearchHelpers
       status: "unread",
       acknowledged: false,
       relevance_score: 100,
-      matched_keywords: ["Ruby", "Rails"],
+      matched_keywords: %w[Ruby Rails],
       verification_status: "verified",
       created_at: Time.current.iso8601
     }

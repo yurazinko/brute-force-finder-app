@@ -11,7 +11,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
@@ -29,7 +29,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
@@ -43,9 +43,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUBOCOP_CACHE_ROOT: tmp/rubocop
+
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
@@ -65,7 +66,7 @@ jobs:
       - name: Lint code for consistent style
         run: bin/rubocop -f github
 
-  test:
+  test_unit:
     runs-on: ubuntu-latest
 
     services:
@@ -91,14 +92,14 @@ jobs:
           sudo apt-get install --no-install-recommends -y libvips libpq-dev
 
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
           bundler-cache: true
 
-      - name: Run tests
+      - name: Run unit and non-system specs
         env:
           RAILS_ENV: test
           DATABASE_URL: postgres://postgres:password@localhost:5432/brute_force_finder_app_test
@@ -106,4 +107,68 @@ jobs:
           SEARXNG_URL: http://localhost:8080
         run: |
           bin/rails db:test:prepare
-          bundle exec rspec spec
+          bundle exec rspec --exclude-pattern "spec/system/**/*_spec.rb"
+
+  test_system:
+    runs-on: ubuntu-latest
+    needs: test_unit
+
+    services:
+      postgres:
+        image: postgres:17.11-alpine
+        env:
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: brute_force_finder_app_test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready" --health-interval 10s --health-timeout 5s --health-retries 5
+
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
+
+    steps:
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libvips libpq-dev curl ca-certificates
+
+      - name: Install Google Chrome
+        uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: stable
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+
+      - name: Set up Node.js and build JS assets
+        if: hashFiles('package.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "yarn"
+
+      - name: Install JS dependencies and build
+        if: hashFiles('package.json') != ''
+        run: |
+          yarn install
+          yarn build
+
+      - name: Run system specs
+        env:
+          RAILS_ENV: test
+          BROWSER_PATH: /usr/bin/google-chrome
+          CUPRITE_PROCESS_TIMEOUT: 60
+          DATABASE_URL: postgres://postgres:password@localhost:5432/brute_force_finder_app_test
+          REDIS_URL: redis://localhost:6379/15
+          SEARXNG_URL: http://localhost:8080
+        run: |
+          bin/rails db:test:prepare
+          bundle exec rspec spec/system
