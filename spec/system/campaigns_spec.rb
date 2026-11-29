@@ -165,12 +165,13 @@ RSpec.describe "Search Campaigns", type: :system do
     search, = create_system_campaign(user: user, title: "Campaign To Delete")
     visit search_path(search)
 
+    button = find("button[aria-label='Delete campaign']")
     accept_confirm do
-      find("button[aria-label='Delete campaign']").click
+      button.click
     end
 
-    expect(Search.exists?(search.id)).to be(false)
     expect(page).to have_current_path(searches_path)
     expect(page).not_to have_content("Campaign To Delete")
+    expect(Search.exists?(search.id)).to be(false)
   end
 end
