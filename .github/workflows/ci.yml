@@ -150,7 +150,7 @@ jobs:
 
       - name: Set up Node.js and build JS assets
         if: hashFiles('package.json') != ''
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "yarn"
