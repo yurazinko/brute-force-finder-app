@@ -48,7 +48,7 @@ gem "httparty", "~>  0.24.2", require: false
 
 gem "pagy", "~> 43.5"
 
-gem "redis", "~> 5.4"
+gem "redis", "~> 6.1"
 
 gem "socksify"
 
