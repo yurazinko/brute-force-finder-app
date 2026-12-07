@@ -98,8 +98,9 @@ module Database
     def notify_completion
       download_url = Rails.application.routes.url_helpers.data_transfers_download_path
 
-      html = "Done! Click <a href='#{download_url}' class='text-breeze-accent " \
-             "underline font-semibold'>here</a> to download (available for 1 hour while signed in)."
+      html = "Done! Click <a href='#{download_url}' download data-turbo='false' " \
+             "class='text-breeze-accent underline font-semibold'>here</a> " \
+             "to download (available for 1 hour while signed in)."
       yield(100, html)
     end
   end

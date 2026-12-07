@@ -171,8 +171,11 @@ RSpec.describe Database::DataExportService do
 
       expect(yielded_steps.size).to eq(Database::DataTransferRegistry.table_names.size + 1)
       expect(yielded_steps.last.first).to eq(100)
-      expect(yielded_steps.last.last).to include("Done! Click <a href=")
-      expect(yielded_steps.last.last).to include("data_transfers/download")
+      completion_message = yielded_steps.last.last
+      expect(completion_message).to include("Done! Click <a href=")
+      expect(completion_message).to include("data_transfers/download")
+      expect(completion_message).to include(" download ")
+      expect(completion_message).to include("data-turbo='false'")
     end
   end
 end

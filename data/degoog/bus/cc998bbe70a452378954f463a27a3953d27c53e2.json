@@ -1,10 +1,10 @@
 {
-  "id": "1b33ea3e-ef2b-4de9-9562-2f2505b62e37",
-  "at": 1795983031295,
+  "id": "769ed3c6-e48c-4aec-aec2-96bc7ef548bb",
+  "at": 1796659543162,
   "seq": 1,
   "payload": {
     "scope": "cache-clear",
     "key": "favicon-miss",
-    "origin": "744019406daabf1f"
+    "origin": "c795247a267b687c"
   }
 }

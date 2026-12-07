@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class DataExportDownloadsController < ApplicationController
+  include ActionController::Live
+
   before_action :authenticate_user!
 
   def show
@@ -22,23 +24,18 @@ class DataExportDownloadsController < ApplicationController
   end
 
   def prepare_download_response(blob)
-    init_download_headers(blob)
-    self.response_body = stream_blob(blob)
-  end
-
-  def init_download_headers(blob)
-    response.headers["Content-Type"] = blob.content_type.presence || "application/octet-stream"
-    response.headers["Content-Disposition"] = ActionDispatch::Http::ContentDisposition.format(
-      disposition: "attachment",
-      filename: blob.filename.sanitized
-    )
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
-  end
+    # The blob's stored byte size is authoritative. Supplying it lets the
+    # browser detect completion without relying on connection-close semantics.
+    response.headers["Content-Length"] = blob.byte_size.to_s
 
-  def stream_blob(blob)
-    Enumerator.new do |stream|
-      blob.download { |chunk| stream << chunk }
+    send_stream(
+      filename: blob.filename.sanitized,
+      type: blob.content_type.presence || "application/octet-stream",
+      disposition: "attachment"
+    ) do |stream|
+      blob.download { |chunk| stream.write(chunk) }
     end
   end
 end
