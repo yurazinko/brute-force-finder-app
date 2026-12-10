@@ -29,7 +29,8 @@ RSpec.describe Results::VerificationJob, type: :job do
     instance_double(
       Results::RelevanceRanker::RankResult,
       relevance_score: 100,
-      matched_keywords: ["rails"]
+      matched_keywords: ["rails"],
+      verification_status: "verified"
     )
   end
 
@@ -99,6 +100,66 @@ RSpec.describe Results::VerificationJob, type: :job do
           .and_call_original
 
         described_class.new.perform(result.id)
+      end
+    end
+
+    context "when page extraction is degraded but semantic content was recovered" do
+      let(:fetch_result) do
+        instance_double(
+          Results::PageFetcher::FetchResult,
+          status: :degraded,
+          text: "main content text",
+          captcha_detected?: false
+        )
+      end
+
+      it "keeps the result unverified, applies the 25-point penalty and caps it below the strict inbox threshold" do
+        described_class.new.perform(result.id)
+        result.reload
+
+        expect(result.verification_status).to eq("unverified_error")
+        expect(result.relevance_score).to eq(74)
+        expect(result.matched_keywords).to contain_exactly("ruby", "rails")
+      end
+
+      it "does not merge fallback keywords unless every keyword group matches in the recovered content" do
+        partial_rank = instance_double(
+          Results::RelevanceRanker::RankResult,
+          relevance_score: 50,
+          matched_keywords: ["rails"],
+          verification_status: "pending"
+        )
+        allow(Results::RelevanceRanker).to receive(:call).and_return(partial_rank)
+        original_score = result.relevance_score
+
+        described_class.new.perform(result.id)
+        result.reload
+
+        expect(result.verification_status).to eq("unverified_error")
+        expect(result.relevance_score).to eq([original_score - 25, 74].min)
+        expect(result.matched_keywords).to eq(["ruby"])
+      end
+    end
+
+    context "when main-content extraction completely fails" do
+      let(:fetch_result) do
+        instance_double(
+          Results::PageFetcher::FetchResult,
+          status: :extraction_failed,
+          text: "",
+          captcha_detected?: false
+        )
+      end
+
+      it "marks the result unverified and applies the fallback penalty without inventing matches" do
+        original_score = result.relevance_score
+
+        described_class.new.perform(result.id)
+        result.reload
+
+        expect(result.verification_status).to eq("unverified_error")
+        expect(result.relevance_score).to eq([original_score - 25, 74].min)
+        expect(result.matched_keywords).to eq(["ruby"])
       end
     end
 

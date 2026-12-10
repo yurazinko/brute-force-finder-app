@@ -76,10 +76,12 @@ module QuickSearches
 
       if fetch_result.captcha_detected?
         captcha_attributes(result, keyword_groups)
-      elsif fetch_result.error?
-        { verification_status: "unverified_error" }
-      else
+      elsif fetch_result.status == :verified
         verified_attributes(result, fetch_result, keyword_groups)
+      elsif %i[degraded extraction_failed].include?(fetch_result.status)
+        unverified_page_attributes(result, fetch_result, keyword_groups)
+      else
+        { verification_status: "unverified_error" }
       end
     end
 
@@ -97,6 +99,15 @@ module QuickSearches
         matched_keywords: (Array(result.matched_keywords) + Array(rank.matched_keywords)).uniq,
         verification_status: "verified"
       }
+    end
+
+    def unverified_page_attributes(result, fetch_result, keyword_groups)
+      Results::UnverifiedPageScorer.call(
+        result,
+        text: fetch_result.text,
+        keyword_groups: keyword_groups,
+        strict_mode: result.search.strict_mode?
+      )
     end
 
     def captcha_attributes(result, keyword_groups)

@@ -45,6 +45,7 @@ gem "thruster", require: false
 gem "image_processing", "~> 1.2", require: false
 
 gem "httparty", "~>  0.24.2", require: false
+gem "nokodown", "0.1.1"
 
 gem "pagy", "~> 43.5"
 

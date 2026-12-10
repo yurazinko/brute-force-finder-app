@@ -11,7 +11,6 @@ module Results
 
     class FetchDeadlineExceeded < StandardError; end
     CAPTCHA_PREFIX_BYTES = 32_768
-    EARLY_MATCH_CHECK_INTERVAL = 16_384
     MAX_REDIRECTS = 3
 
     StreamState = Struct.new(
@@ -20,34 +19,49 @@ module Results
       :detected_captcha,
       :response_from_fragment,
       :buffering_stopped,
-      :last_match_check_bytes,
+      :truncated,
       keyword_init: true
     )
 
-    def self.fetch_and_match(url, keyword_groups: [])
-      new(url, keyword_groups: keyword_groups).fetch
+    def self.fetch_and_match(url, **_options)
+      # Accept legacy keyword_groups callers, but finish extraction before any
+      # keyword matching can happen.
+      new(url).fetch
     end
 
-    def initialize(url, keyword_groups: [])
+    def initialize(url, **_legacy_options)
       @url = url
-      @keyword_groups = keyword_groups.map { |group| group.map(&:downcase) }
     end
 
     def fetch
       @deadline = monotonic_now + TOTAL_DEADLINE_SECONDS
-      html_content, captcha = Timeout.timeout(TOTAL_DEADLINE_SECONDS, FetchDeadlineExceeded) do
+      html_content, captcha, truncated = Timeout.timeout(TOTAL_DEADLINE_SECONDS, FetchDeadlineExceeded) do
         stream_page_content(@url)
       end
       return Results::PageFetcher::FetchResult.new(text: "", status: :captcha) if captcha
 
-      parsed_text = extract_text_safely(html_content)
-      Results::PageFetcher::FetchResult.new(text: parsed_text, status: :verified)
+      extraction = Results::MainContentExtractor.call(html_content, url: @url)
+      status = extraction_status(extraction, truncated)
+
+      Results::PageFetcher::FetchResult.new(
+        text: extraction.text,
+        status: status,
+        extraction_source: extraction.source,
+        truncated: truncated
+      )
     rescue StandardError => e
       Rails.logger.warn("[StreamingPageFetcher] Failed to fetch #{@url}: #{e.message}")
       Results::PageFetcher::FetchResult.new(text: "", status: :error)
     end
 
     private
+
+    def extraction_status(extraction, truncated)
+      return :extraction_failed if extraction.failed?
+      return :degraded if truncated || extraction.degraded?
+
+      :verified
+    end
 
     def stream_page_content(current_url, redirects_remaining = MAX_REDIRECTS)
       check_deadline!
@@ -60,7 +74,7 @@ module Results
 
       return follow_redirect(uri, response, redirects_remaining) if redirect_response?(response)
 
-      [state.html_content, state.detected_captcha || captcha_response?(response)]
+      [state.html_content, state.detected_captcha || captcha_response?(response), state.truncated]
     end
 
     def initial_stream_state
@@ -70,7 +84,7 @@ module Results
         detected_captcha: false,
         response_from_fragment: nil,
         buffering_stopped: false,
-        last_match_check_bytes: 0
+        truncated: false
       )
     end
 
@@ -84,11 +98,8 @@ module Results
       ) do |chunk|
         next if state.buffering_stopped
 
-        # HTTParty 0.17+ yields a String-delegating ResponseFragment exposing
-        # its Net::HTTPResponse. Capture that metadata before `break`, because
-        # a non-local break exits HTTParty.get and makes its return value nil.
-        # Older HTTParty versions may yield a String; in that case we stop
-        # buffering but let the request finish normally.
+        # HTTParty 0.17+ yields a ResponseFragment exposing its HTTP response.
+        # Capture that metadata before breaking so redirects/status are retained.
         break if process_chunk(chunk, state) == :break
       end
     end
@@ -102,7 +113,7 @@ module Results
         return stop_or_pause(chunk, state)
       end
 
-      return unless should_stop_streaming?(state)
+      return unless state.truncated
 
       stop_or_pause(chunk, state)
     end
@@ -111,22 +122,12 @@ module Results
       remaining_bytes = MAX_BYTES - state.bytes_received
       state.html_content << chunk_text.byteslice(0, remaining_bytes) if remaining_bytes.positive?
       state.bytes_received += chunk_text.bytesize
+      state.truncated = true if state.bytes_received >= MAX_BYTES
     end
 
     def captcha_prefix_detected?(html_content)
       captcha_prefix = html_content.byteslice(0, CAPTCHA_PREFIX_BYTES).to_s
       captcha_prefix.match?(Results::PageFetcher::CAPTCHA_REGEX)
-    end
-
-    def should_stop_streaming?(state)
-      matched_all_groups?(state) || state.bytes_received >= MAX_BYTES
-    end
-
-    def matched_all_groups?(state)
-      return false if state.html_content.bytesize - state.last_match_check_bytes < EARLY_MATCH_CHECK_INTERVAL
-
-      state.last_match_check_bytes = state.html_content.bytesize
-      early_exit_possible?(extract_text_safely(state.html_content))
     end
 
     def stop_or_pause(chunk, state)
@@ -167,22 +168,6 @@ module Results
       return true if [403, 429, 503].include?(status)
 
       response_header(response, "server").to_s.downcase.include?("cloudflare") && status != 200
-    end
-
-    def early_exit_possible?(current_text)
-      return false if @keyword_groups.empty?
-
-      downcased = current_text.downcase
-      @keyword_groups.all? do |group|
-        group.any? { |kw| downcased.include?(kw) }
-      end
-    end
-
-    def extract_text_safely(html)
-      doc = Nokogiri::HTML5(html)
-      doc.search("script, style, noscript, svg, header, footer, nav").remove
-
-      doc.text.gsub(/\s+/, " ").strip.downcase
     end
 
     def monotonic_now

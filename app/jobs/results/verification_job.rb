@@ -14,8 +14,11 @@ module Results
       keyword_groups = Results::DorkParser.parse_groups(result.search.query_conditions)
       fetch_res = Results::StreamingPageFetcher.fetch_and_match(result.url, keyword_groups: keyword_groups)
 
-      if fetch_res.status == :verified
+      case fetch_res.status
+      when :verified
         apply_successful_verification(result, fetch_res, keyword_groups)
+      when :degraded, :extraction_failed
+        apply_unverified_page_result(result, fetch_res, keyword_groups)
       else
         apply_failed_verification(result, fetch_res, keyword_groups)
       end
@@ -60,6 +63,16 @@ module Results
         relevance_score: rank_result.relevance_score,
         verification_status: "verified"
       )
+    end
+
+    def apply_unverified_page_result(result, fetch_res, keyword_groups)
+      attributes = Results::UnverifiedPageScorer.call(
+        result,
+        text: fetch_res.text,
+        keyword_groups: keyword_groups,
+        strict_mode: result.search.strict_mode?
+      )
+      result.update!(attributes)
     end
 
     def apply_failed_verification(result, fetch_res, keyword_groups)
