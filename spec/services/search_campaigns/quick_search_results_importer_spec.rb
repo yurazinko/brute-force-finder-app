@@ -18,7 +18,7 @@ RSpec.describe SearchCampaigns::QuickSearchResultsImporter, type: :service do
         "status" => "watched",
         "acknowledged" => true,
         "relevance_score" => 88,
-        "matched_keywords" => ["ruby"],
+        "matched_keywords" => ["stale-preview-keyword"],
         "verification_status" => "verified",
         "created_at" => 1.hour.ago.iso8601
       }
@@ -28,9 +28,10 @@ RSpec.describe SearchCampaigns::QuickSearchResultsImporter, type: :service do
   before do
     allow(QuickSearch::Store).to receive(:fetch).with(token).and_return(quick_search)
     allow(QuickSearch::Store).to receive(:results).with(token).and_return(records)
+    allow(Results::VerificationJob).to receive(:enqueue_after_commit)
   end
 
-  it "copies only supported result fields and preserves the transient read state" do
+  it "re-ranks results against the campaign query and imports them as pending" do
     expect do
       expect(described_class.new(search: search, token: token).call).to eq(1)
     end.to change(search.results, :count).by(1)
@@ -39,8 +40,82 @@ RSpec.describe SearchCampaigns::QuickSearchResultsImporter, type: :service do
     expect(imported.status).to eq("watched")
     expect(imported.acknowledged).to be(true)
     expect(imported.relevance_score).to eq(88)
-    expect(imported.matched_keywords).to eq(["ruby"])
-    expect(imported.verification_status).to eq("verified")
+    expect(imported.matched_keywords).to eq(["Ruby"])
+    expect(imported.verification_status).to eq("pending")
+    expect(Results::VerificationJob).to have_received(:enqueue_after_commit).with([imported.id], user.id)
+  end
+
+  it "excludes individually quoted stop words from imported matched keywords" do
+    search.update!(query_conditions: '"Ruby" "on" "Rails"')
+    allow(QuickSearch::Store).to receive(:results).with(token).and_return([
+      records.first.merge(
+        "title" => "Ruby on Rails developer",
+        "content" => "Ruby on Rails role",
+        "relevance_score" => 95
+      )
+    ])
+
+    expect(described_class.new(search: search, token: token).call).to eq(1)
+
+    imported = search.results.find_by!(url_hash: "job-hash")
+    expect(imported.matched_keywords).to eq(%w[Ruby Rails])
+    expect(imported.verification_status).to eq("pending")
+  end
+
+  it "does not persist standalone stop words from quoted campaign tags as matched keywords" do
+    search.update!(query_conditions: '"Ruby" "on" "Rails"')
+    allow(QuickSearch::Store).to receive(:results).with(token).and_return([
+      records.first.merge(
+        "title" => "Ruby on Rails developer",
+        "content" => "Ruby on Rails role",
+        "relevance_score" => 95
+      )
+    ])
+
+    expect(described_class.new(search: search, token: token).call).to eq(1)
+
+    imported = search.results.find_by!(url_hash: "job-hash")
+    expect(imported.matched_keywords).to eq(%w[Ruby Rails])
+    expect(imported.verification_status).to eq("pending")
+  end
+
+  it "preserves matched keyword casing from title and URL without consulting preview content" do
+    search.update!(query_conditions: '"Ruby" "on" "Rails"')
+    allow(QuickSearch::Store).to receive(:results).with(token).and_return([
+      records.first.merge(
+        "title" => "Ruby on Rails developer",
+        "content" => "rUbY rAiLs in unrelated recommendations",
+        "relevance_score" => 95
+      )
+    ])
+
+    expect(described_class.new(search: search, token: token).call).to eq(1)
+
+    imported = search.results.find_by!(url_hash: "job-hash")
+    expect(imported.matched_keywords).to eq(%w[Ruby Rails])
+    expect(imported.relevance_score).to eq(95)
+    expect(imported.verification_status).to eq("pending")
+  end
+
+  it "never raises the preview score when the campaign query is less specific" do
+    search.update!(query_conditions: "ruby remote")
+
+    expect(described_class.new(search: search, token: token).call).to eq(1)
+
+    imported = search.results.find_by!(url_hash: "job-hash")
+    expect(imported.relevance_score).to eq(50)
+    expect(imported.verification_status).to eq("pending")
+    expect(imported.matched_keywords).to eq(["Ruby"])
+  end
+
+  it "does not import a result whose preview only matches the previous quick-search query" do
+    search.update!(query_conditions: "rails")
+
+    expect do
+      expect(described_class.new(search: search, token: token).call).to eq(0)
+    end.not_to change(search.results, :count)
+
+    expect(Results::VerificationJob).not_to have_received(:enqueue_after_commit)
   end
 
   it "does not import a quick search that has not completed" do

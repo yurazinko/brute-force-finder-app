@@ -60,7 +60,7 @@ RSpec.describe Prompts::ProcessorJob, type: :job do
         expect(Turbo::StreamsChannel).to have_received(:broadcast_render_to).with(
           search, :results,
           template: "searches/update_status",
-          assigns: { message: "[lever.co] Requesting data from Search Pipeline..." }
+          locals: { message: "[lever.co] Requesting data from Search Pipeline..." }
         )
       end
 
@@ -73,7 +73,7 @@ RSpec.describe Prompts::ProcessorJob, type: :job do
           expect(Turbo::StreamsChannel).to have_received(:broadcast_render_to).with(
             search, :results,
             template: "searches/update_status",
-            assigns: { message: "[lever.co] Extracted 5 links. Imported 2 NEW leads!" }
+            locals: { message: "[lever.co] Extracted 5 links. Imported 2 NEW leads!" }
           )
         end
 
@@ -85,7 +85,7 @@ RSpec.describe Prompts::ProcessorJob, type: :job do
           expect(Turbo::StreamsChannel).to have_received(:broadcast_render_to).with(
             search, :results,
             template: "searches/update_status",
-            assigns: { message: "[lever.co] Extracted 5 links, but all of them are already processed." }
+            locals: { message: "[lever.co] Extracted 5 links, but all of them are already processed." }
           )
         end
 
@@ -97,7 +97,7 @@ RSpec.describe Prompts::ProcessorJob, type: :job do
           expect(Turbo::StreamsChannel).to have_received(:broadcast_render_to).with(
             search, :results,
             template: "searches/update_status",
-            assigns: { message: "[lever.co] Engine error: Timeout" }
+            locals: { message: "[lever.co] Engine error: Timeout" }
           )
         end
 
@@ -109,7 +109,7 @@ RSpec.describe Prompts::ProcessorJob, type: :job do
           expect(Turbo::StreamsChannel).to have_received(:broadcast_render_to).with(
             search, :results,
             template: "searches/update_status",
-            assigns: { message: "[lever.co] 0 valid URLs extracted (no matches or engines temporary blocked)." }
+            locals: { message: "[lever.co] 0 valid URLs extracted (no matches or engines temporary blocked)." }
           )
         end
       end

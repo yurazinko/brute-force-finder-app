@@ -82,6 +82,30 @@ RSpec.describe "Quick Search", type: :system do
     end
   end
 
+  it "updates the live quick-search status from broadcast locals" do
+    token, = seed_completed_quick_search(user_id: nil)
+
+    begin
+      visit root_path(quick_search: token)
+      expect(page).to have_css("turbo-cable-stream-source[connected]")
+
+      state = QuickSearch::Store.update!(
+        token,
+        status: "verifying",
+        active_engine: "Verification",
+        message: "Verifying page content (1/1)…"
+      )
+      QuickSearch::Broadcaster.status(token, state)
+
+      expect(page).to have_css(
+        "#quick_search_status",
+        text: "Verifying page content (1/1)…"
+      )
+    ensure
+      clear_seeded_quick_search(token)
+    end
+  end
+
   it "marks a quick-search result as reviewed when its title receives a contextmenu event" do
     token, result_hash = seed_completed_quick_search(user_id: nil)
 
@@ -111,6 +135,8 @@ RSpec.describe "Quick Search", type: :system do
     token, result_hash = seed_completed_quick_search(
       user_id: user.id,
       result_attributes: {
+        title: "Ruby Rails Quick Search Result",
+        content: "Unrelated recommendation and footer preview text",
         status: "watched",
         acknowledged: true,
         relevance_score: 95,
@@ -134,7 +160,40 @@ RSpec.describe "Quick Search", type: :system do
       expect(imported.acknowledged).to be(true)
       expect(imported.relevance_score).to eq(95)
       expect(imported.matched_keywords).to eq(%w[Ruby Rails])
+      expect(imported.verification_status).to eq("pending")
       expect(page).to have_css("h1", text: campaign.title)
+    ensure
+      clear_seeded_quick_search(token)
+    end
+  end
+
+  it "does not import a result when query keywords appear only in the search-engine preview" do
+    user = create_system_user
+    sign_in_through_ui(user)
+    token, result_hash = seed_completed_quick_search(
+      user_id: user.id,
+      result_attributes: {
+        title: "Generic search result",
+        content: "Ruby and Rails appear only in similar jobs, footer and sidebar content",
+        relevance_score: 95,
+        matched_keywords: %w[Ruby Rails],
+        verification_status: "verified"
+      }
+    )
+
+    begin
+      visit root_path(quick_search: token)
+      click_link "Save as campaign"
+      expect(page).to have_css("h1", text: "Create New Search Campaign")
+
+      expect do
+        click_button "Save Criteria"
+      end.to change(Search, :count).by(1)
+
+      campaign = user.searches.order(:id).last
+      expect(campaign.results).to be_empty
+      expect(campaign.results.find_by(url_hash: result_hash)).to be_nil
+      expect(page).to have_content("no Quick Search results were available to transfer")
     ensure
       clear_seeded_quick_search(token)
     end

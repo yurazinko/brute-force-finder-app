@@ -12,7 +12,8 @@ RSpec.describe Results::BatchPersister, type: :service do
       search: search,
       url: "https://example.com/job/verified",
       verification_status: "verified",
-      relevance_score: 93
+      relevance_score: 93,
+      matched_keywords: %w[ruby rails]
     )
   end
 
@@ -34,9 +35,45 @@ RSpec.describe Results::BatchPersister, type: :service do
     expect(verified_result.reload).to have_attributes(
       verification_status: "verified",
       relevance_score: 93,
+      matched_keywords: %w[ruby rails],
       title: "Updated title"
     )
   end
+  context "when an earlier page verification was inconclusive" do
+    let!(:unverified_result) do
+      create(
+        :result,
+        search: search,
+        url: "https://example.com/product/1",
+        verification_status: "unverified_error",
+        relevance_score: 49,
+        matched_keywords: ["product"]
+      )
+    end
+
+    it "does not replace recovered page matches or the penalty with preview matches" do
+      incoming = [{
+        url: unverified_result.url,
+        url_hash: unverified_result.url_hash,
+        title: "Updated product title",
+        content: "A noisy search preview containing footer keywords",
+        engine: "SearXNG",
+        relevance_score: 100,
+        verification_status: "pending",
+        matched_keywords: %w[footer sidebar]
+      }]
+
+      described_class.call(search, prompt, incoming)
+
+      expect(unverified_result.reload).to have_attributes(
+        verification_status: "unverified_error",
+        relevance_score: 49,
+        matched_keywords: ["product"],
+        title: "Updated product title"
+      )
+    end
+  end
+
 end
 
 RSpec.describe Results::BatchPersister, type: :service do
@@ -51,15 +88,17 @@ RSpec.describe Results::BatchPersister, type: :service do
       )
     end
 
-    it "does not enqueue another verification job for an already pending result on every scrape" do
+    it "does not return an already pending result as a new verification candidate on every scrape" do
       incoming = [{
         url: pending_result.url, url_hash: pending_result.url_hash,
         title: "Updated title", content: "Updated snippet", engine: "SearXNG",
         verification_status: "pending", relevance_score: 0
       }]
 
-      expect(Results::VerificationJob).not_to receive(:perform_async)
-      described_class.call(search, prompt, incoming)
+      metrics = described_class.call(search, prompt, incoming)
+
+      expect(metrics[:verification_result_ids]).to be_empty
+      expect(metrics[:new_results]).to be_empty
     end
   end
 end

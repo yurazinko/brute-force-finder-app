@@ -42,7 +42,7 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
       expect(attributes).to include(
         verification_status: "unverified_error",
         relevance_score: 55,
-        matched_keywords: %w[ruby rails remote]
+        matched_keywords: %w[rails remote]
       )
     end
 
@@ -59,7 +59,7 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
       expect(attributes[:relevance_score]).to eq(74)
     end
 
-    it "keeps incomplete matches out of the matched keyword set and subtracts 25 from the existing score" do
+    it "keeps only partial matches from recovered page content and subtracts 25 from the existing score" do
       partial_rank = instance_double(
         Results::RelevanceRanker::RankResult,
         relevance_score: 50,
@@ -76,7 +76,7 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
       )
 
       expect(attributes).to include(verification_status: "unverified_error", relevance_score: 65)
-      expect(attributes).not_to have_key(:matched_keywords)
+      expect(attributes[:matched_keywords]).to eq(["rails"])
     end
 
     it "caps balanced-mode degraded results at zero so they remain in the less-relevant feed" do
@@ -102,7 +102,34 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
         strict_mode: true
       )
 
-      expect(attributes).to eq(verification_status: "unverified_error", relevance_score: 65)
+      expect(attributes).to eq(
+        verification_status: "unverified_error",
+        relevance_score: 65,
+        matched_keywords: []
+      )
+    end
+
+    it "keeps a balanced-mode result at zero when page extraction returned no content" do
+      balanced_result = double(
+        "result",
+        url: "https://example.com/jobs/1",
+        relevance_score: 0,
+        matched_keywords: ["ruby"],
+        verification_status: "pending"
+      )
+
+      attributes = described_class.call(
+        balanced_result,
+        text: "",
+        keyword_groups: keyword_groups,
+        strict_mode: false
+      )
+
+      expect(attributes).to eq(
+        verification_status: "unverified_error",
+        relevance_score: 0,
+        matched_keywords: []
+      )
     end
 
     it "does not apply the extraction penalty repeatedly to an already unverified result" do
@@ -121,7 +148,11 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
         strict_mode: true
       )
 
-      expect(attributes).to eq(verification_status: "unverified_error", relevance_score: 65)
+      expect(attributes).to eq(
+        verification_status: "unverified_error",
+        relevance_score: 65,
+        matched_keywords: []
+      )
     end
   end
 end

@@ -58,7 +58,7 @@ RSpec.describe "Targets", type: :system do
       accept_confirm { click_button "Delete" }
     end
 
-    expect(Target.exists?(target.id)).to be(false)
     expect(page).to have_content("No target sites have been added to this category yet.")
+    expect(Target.uncached { Target.exists?(target.id) }).to be(false)
   end
 end

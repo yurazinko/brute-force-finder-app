@@ -34,6 +34,67 @@ RSpec.describe "Search Campaigns", type: :system do
     expect(page).to have_button("Pause")
   end
 
+  it "streams new campaign results and keeps source updates in the live console" do
+    search, _category, target = create_system_campaign(
+      user: user,
+      title: "Live Result Broadcast Campaign",
+      status: "processing"
+    )
+    visit search_path(search)
+
+    # Do not publish until the browser has actually subscribed to the campaign stream.
+    expect(page).to have_css("turbo-cable-stream-source[connected]")
+
+    result = create_system_result(
+      search: search,
+      target: target,
+      title: "Live streamed campaign result"
+    )
+    SearchCampaigns::LifecycleNotifier.broadcast_new_results(search, [result])
+
+    expect(page).to have_css("#result_#{result.id}", text: "Live streamed campaign result")
+
+    Prompts::ProcessorJob.new.send(
+      :broadcast_success_status,
+      search,
+      target.domain,
+      raw_count: 1,
+      new_count: 1
+    )
+    expect(page).to have_css("#live_tracker_message", text: /Imported 1 NEW leads/)
+    expect(page).not_to have_css("#search_success_status")
+
+    search.update!(status: "completed")
+    SearchCampaigns::LifecycleNotifier.broadcast_status(search.reload)
+
+    expect(page).to have_css("#live_tracker_message", text: /Imported 1 NEW leads/)
+    expect(page).not_to have_css("#search_success_status")
+  end
+
+  it "does not persist a search result when query keywords appear only in its preview" do
+    search, _category, target = create_system_campaign(
+      user: user,
+      title: "Preview Isolation Campaign",
+      status: "processing"
+    )
+    prompt = search.prompts.find_by!(target: target, full_query_text: "site:#{target.domain} ruby developer")
+    url = "https://#{target.domain}/careers/marketing-assistant"
+
+    expect do
+      SearchCampaigns::ResultHandler.call(prompt, data: [
+        {
+          url: url,
+          title: "Marketing Assistant",
+          content: "Ruby developer roles mentioned in the footer and similar jobs sidebar"
+        }
+      ])
+    end.not_to change { search.results.count }
+
+    visit search_path(search)
+    expect(page).not_to have_content("Marketing Assistant")
+  end
+
+
   it "pauses and resumes campaign scans through the action buttons" do
     search, = create_system_campaign(user: user, title: "Pause Resume Campaign")
     visit search_path(search)

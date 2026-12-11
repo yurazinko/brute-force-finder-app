@@ -11,16 +11,21 @@ module Results
       title = EXCLUDED.title,
       content = EXCLUDED.content,
       engine = EXCLUDED.engine,
-      matched_keywords = EXCLUDED.matched_keywords,
+      matched_keywords = CASE
+        WHEN results.verification_status <> 'pending'
+          AND EXCLUDED.verification_status = 'pending'
+        THEN results.matched_keywords
+        ELSE EXCLUDED.matched_keywords
+      END,
       relevance_score = CASE
-        WHEN results.verification_status = 'verified'
-          AND EXCLUDED.verification_status <> 'verified'
+        WHEN results.verification_status <> 'pending'
+          AND EXCLUDED.verification_status = 'pending'
         THEN results.relevance_score
         ELSE EXCLUDED.relevance_score
       END,
       verification_status = CASE
-        WHEN results.verification_status = 'verified'
-          AND EXCLUDED.verification_status <> 'verified'
+        WHEN results.verification_status <> 'pending'
+          AND EXCLUDED.verification_status = 'pending'
         THEN results.verification_status
         ELSE EXCLUDED.verification_status
       END,
@@ -46,7 +51,7 @@ module Results
     private
 
     def empty_result
-      { raw_count: 0, new_count: 0, persisted_results: [] }
+      { raw_count: 0, new_count: 0, persisted_results: [], new_results: [], verification_result_ids: [] }
     end
 
     def tenant_id
@@ -66,13 +71,23 @@ module Results
     def persist_all_batches
       total_new = 0
       all_persisted = []
+      new_results = []
+      verification_ids = []
       prepare_and_deduplicate(@result_records).each_slice(BATCH_SIZE) do |batch|
-        new_count, persisted = process_batch(batch)
+        new_count, persisted, batch_new_results, batch_verification_ids = process_batch(batch)
         total_new += new_count
         all_persisted.concat(persisted)
+        new_results.concat(batch_new_results)
+        verification_ids.concat(batch_verification_ids)
       end
 
-      { raw_count: @result_records.size, new_count: total_new, persisted_results: all_persisted }
+      {
+        raw_count: @result_records.size,
+        new_count: total_new,
+        persisted_results: all_persisted,
+        new_results: new_results,
+        verification_result_ids: verification_ids.uniq
+      }
     end
 
     def prepare_and_deduplicate(records)
@@ -85,7 +100,8 @@ module Results
 
     def process_batch(batch)
       existing = fetch_existing_records(batch)
-      [calculate_new_records(batch, existing), persist_records!(batch, existing)]
+      persisted, new_results, verification_ids = persist_records!(batch, existing)
+      [calculate_new_records(batch, existing), persisted, new_results, verification_ids]
     end
 
     def persist_records!(batch, existing)
@@ -139,8 +155,12 @@ module Results
 
     def execute_upsert(enriched_records, existing_search_hashes = Set.new)
       inserted_rows = upsert_records(enriched_records)
-      schedule_for_verification(inserted_rows, existing_search_hashes)
-      fetch_persisted_results(inserted_rows)
+      new_rows = inserted_rows.reject { |row| existing_search_hashes.include?(row[:url_hash]) }
+      persisted_results = fetch_persisted_results(inserted_rows)
+      new_ids = new_rows.filter_map { |row| row[:id] }.to_set
+      new_results = persisted_results.select { |result| new_ids.include?(result.id) }
+
+      [persisted_results, new_results, verification_result_ids(new_rows)]
     end
 
     def upsert_records(enriched_records)
@@ -164,13 +184,11 @@ module Results
             .to_a
     end
 
-    def schedule_for_verification(inserted_rows, existing_search_hashes)
-      inserted_rows.each do |row|
-        next if existing_search_hashes.include?(row[:url_hash])
+    def verification_result_ids(new_rows)
+      new_rows.filter_map do |row|
+        next unless row[:status] == "pending" || row[:status].to_s.start_with?("unverified")
 
-        if row[:status] == "pending" || row[:status].to_s.start_with?("unverified")
-          Results::VerificationJob.perform_async(row[:id], @search.user_id)
-        end
+        row[:id]
       end
     end
   end

@@ -13,15 +13,10 @@
   <div class="flex-1 min-w-0 w-full">
     <div id="search_live_tracker" class="flex items-center gap-2 bg-black/80 border border-emerald-500/30 rounded-md h-8 px-2.5 font-mono text-[11px] shadow-inner w-full min-w-0 overflow-hidden select-none">
 
-      <!-- Indicator -->
-      <span class="flex h-1.5 w-1.5 relative shrink-0">
-        <% if search.status == 'processing' %>
-          <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-breeze-accent opacity-50"></span>
-          <span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-breeze-accent"></span>
-        <% else %>
-          <span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-gray-600"></span>
-        <% end %>
-      </span>
+      <!-- Indicator: separately updated so the live message survives status changes. -->
+      <div id="search_lifecycle_indicator" class="flex h-1.5 w-1.5 relative shrink-0">
+        <%= render "searches/status_indicator", search: search %>
+      </div>
 
       <!-- Console Text Wrapper -->
       <div class="relative flex-1 min-w-0 h-full flex items-center overflow-hidden">

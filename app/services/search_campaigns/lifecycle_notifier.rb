@@ -2,6 +2,8 @@
 
 module SearchCampaigns
   class LifecycleNotifier
+    include Rls::Context
+
     def self.broadcast_metrics(search, counts, new_results: [])
       broadcast_new_results(search, new_results)
       broadcast_counters(search, counts)
@@ -15,6 +17,10 @@ module SearchCampaigns
       new(search).broadcast_counters(counts)
     end
 
+    def self.broadcast_result_update(result)
+      new(result.search).broadcast_result_update(result)
+    end
+
     def self.broadcast_status(search, message = nil)
       new(search).broadcast_status(message)
     end
@@ -24,28 +30,50 @@ module SearchCampaigns
     end
 
     def broadcast_new_results(new_results)
-      result_ids = Array(new_results).filter_map(&:id)
-      result_ids.uniq!
+      result_ids = Array(new_results).filter_map { |result| result&.id }.uniq
       return if result_ids.empty?
 
-      records = Result.where(id: result_ids).index_by(&:id)
-      persisted_results = result_ids.filter_map { |id| records[id] }
-      return if persisted_results.empty?
+      after_commit_broadcast("Result batch") do
+        records = Result.where(search_id: @search.id, id: result_ids).index_by(&:id)
+        persisted_results = result_ids.filter_map { |id| records[id] }
+        next if persisted_results.empty?
 
-      Turbo::StreamsChannel.broadcast_render_to(
-        @search, :results,
-        template: "searches/broadcast_new_results",
-        assigns: { search: @search, new_results: persisted_results }
-      )
+        Turbo::StreamsChannel.broadcast_render_to(
+          @search, :results,
+          template: "searches/broadcast_new_results",
+          locals: { search: @search, new_results: persisted_results }
+        )
+      end
     rescue StandardError => e
-      Rails.logger.error("[SearchCampaigns::LifecycleNotifier] Result batch broadcast failed: #{e.message}")
+      Rails.logger.error("[SearchCampaigns::LifecycleNotifier] Result batch broadcast failed: #{e.class}: #{e.message}")
+    end
+
+    def broadcast_result_update(result)
+      result_id = result&.id
+      return if result_id.blank?
+
+      after_commit_broadcast("Result update") do
+        fresh_result = Result.find_by(id: result_id, search_id: @search.id)
+        next unless fresh_result
+
+        Turbo::StreamsChannel.broadcast_render_to(
+          @search, :results,
+          template: "searches/broadcast_result_update",
+          locals: { search: @search, result: fresh_result }
+        )
+        CountersRefreshScheduler.schedule(@search)
+      end
+    rescue StandardError => e
+      Rails.logger.error(
+        "[SearchCampaigns::LifecycleNotifier] Result update broadcast failed: #{e.class}: #{e.message}"
+      )
     end
 
     def broadcast_counters(counts)
       Turbo::StreamsChannel.broadcast_render_to(
         @search, :results,
         template: "searches/broadcast_counters",
-        assigns: { counts: counts }
+        locals: { counts: counts }
       )
     rescue StandardError => e
       Rails.logger.error("[SearchCampaigns::LifecycleNotifier] Counter broadcast failed: #{e.message}")
@@ -60,13 +88,33 @@ module SearchCampaigns
 
     private
 
+    # Prompt processing and result persistence run inside the RLS Sidekiq
+    # transaction. Broadcasting before that transaction commits can race the
+    # browser render or other workers. Re-enter the owning tenant after commit.
+    def after_commit_broadcast(label, &block)
+      ActiveRecord.after_all_transactions_commit do
+        with_rls_user(@search.user_id, &block)
+      rescue StandardError => e
+        Rails.logger.error(
+          "[SearchCampaigns::LifecycleNotifier] #{label} broadcast failed after commit: #{e.class}: #{e.message}"
+        )
+      end
+    end
+
     def broadcast_status_content
+      # Update only lifecycle chrome. Replacing the whole status panel also
+      # replaces live_tracker_message and erases the latest per-source message.
+      Turbo::StreamsChannel.broadcast_replace_to(
+        @search, :results,
+        target: "#{ActionView::RecordIdentifier.dom_id(@search)}_badge",
+        partial: "searches/status_badge",
+        locals: { search: @search }
+      )
       Turbo::StreamsChannel.broadcast_update_to(
         @search, :results,
-        target: "search_lifecycle_status",
-        html: ApplicationController.render(
-          partial: "searches/status_content", locals: { search: @search }
-        )
+        target: "search_lifecycle_indicator",
+        partial: "searches/status_indicator",
+        locals: { search: @search }
       )
     end
 
@@ -74,7 +122,7 @@ module SearchCampaigns
       Turbo::StreamsChannel.broadcast_render_to(
         @search, :results,
         template: "searches/update_status",
-        assigns: { message: message }
+        locals: { message: message }
       )
     end
   end

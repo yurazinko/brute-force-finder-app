@@ -19,7 +19,14 @@ module Results
       return false if @url.blank?
       return false unless target_matches?
 
-      @rank_result = RelevanceRanker.call(@result, snippet_text, @keyword_groups, @url, **ranker_options)
+      candidate_rank = RelevanceRanker.call(
+        @result,
+        title_and_url_text,
+        @keyword_groups,
+        @url,
+        **ranker_options
+      )
+      @rank_result = pending_candidate_rank(candidate_rank)
       @rank_result.valid?
     end
 
@@ -39,8 +46,24 @@ module Results
       @search.respond_to?(:strict_mode?) ? { strict_mode: @search.strict_mode? } : {}
     end
 
-    def snippet_text
-      [@result[:url], @result[:title], @result[:content]].compact.join(" ")
+    # Search-engine preview content is untrusted metadata. It may contain
+    # snippets assembled from sidebars, footers, recommendations and unrelated
+    # page sections, so it must never influence candidate relevance or page
+    # verification. Only the result title and URL may be used before fetching
+    # and extracting the actual page content.
+    def title_and_url_text
+      [@result[:title], @url].compact.join(" ")
+    end
+
+    def pending_candidate_rank(candidate_rank)
+      return candidate_rank if @keyword_groups.empty?
+
+      RelevanceRanker::RankResult.new(
+        relevance_score: candidate_rank.relevance_score,
+        matched_keywords: candidate_rank.matched_keywords,
+        verification_status: "pending",
+        valid?: candidate_rank.valid?
+      )
     end
   end
 end

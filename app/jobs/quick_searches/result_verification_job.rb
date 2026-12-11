@@ -78,10 +78,8 @@ module QuickSearches
         captcha_attributes(result, keyword_groups)
       elsif fetch_result.status == :verified
         verified_attributes(result, fetch_result, keyword_groups)
-      elsif %i[degraded extraction_failed].include?(fetch_result.status)
-        unverified_page_attributes(result, fetch_result, keyword_groups)
       else
-        { verification_status: "unverified_error" }
+        unverified_page_attributes(result, fetch_result, keyword_groups)
       end
     end
 
@@ -94,32 +92,41 @@ module QuickSearches
         strict_mode: result.search.strict_mode?
       )
 
-      {
+      return {
         relevance_score: rank.relevance_score,
-        matched_keywords: (Array(result.matched_keywords) + Array(rank.matched_keywords)).uniq,
+        matched_keywords: Array(rank.matched_keywords).uniq,
         verification_status: "verified"
-      }
+      } if rank.verification_status == "verified"
+
+      unverified_page_attributes(result, fetch_result, keyword_groups, rank_result: rank)
     end
 
-    def unverified_page_attributes(result, fetch_result, keyword_groups)
+    def unverified_page_attributes(result, fetch_result, keyword_groups, rank_result: nil)
       Results::UnverifiedPageScorer.call(
         result,
         text: fetch_result.text,
         keyword_groups: keyword_groups,
-        strict_mode: result.search.strict_mode?
+        strict_mode: result.search.strict_mode?,
+        rank_result: rank_result
       )
     end
 
     def captcha_attributes(result, keyword_groups)
-      attributes = { verification_status: "unverified_captcha" }
       candidate = Results::RelevanceRanker.captcha_candidate?(
         result.matched_keywords,
         keyword_groups,
         strict_mode: result.search.strict_mode?
       )
+      attributes = Results::UnverifiedPageScorer.call(
+        result,
+        text: "",
+        keyword_groups: keyword_groups,
+        strict_mode: result.search.strict_mode?
+      )
+      attributes[:verification_status] = "unverified_captcha"
       if candidate
         attributes[:relevance_score] = [
-          result.relevance_score.to_i,
+          attributes[:relevance_score].to_i,
           Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR
         ].max
       end
@@ -138,7 +145,28 @@ module QuickSearches
         "[QuickSearches::Results::VerificationJob] Verification failed for #{url_hash}: " \
         "#{error.class}: #{error.message}"
       )
-      persist_and_broadcast(verification_status: "unverified_error")
+      persist_and_broadcast(verification_error_attributes)
+    end
+
+    def verification_error_attributes
+      attributes = load_attributes
+      return { verification_status: "unverified_error", matched_keywords: [] } if attributes.blank?
+
+      @search ||= build_transient_search
+      result = build_result(attributes)
+      groups = Results::DorkParser.parse_groups(search.query_conditions)
+      Results::UnverifiedPageScorer.call(
+        result,
+        text: "",
+        keyword_groups: groups,
+        strict_mode: search.strict_mode?
+      )
+    rescue StandardError => error
+      Rails.logger.warn(
+        "[QuickSearches::Results::VerificationJob] Could not score failed verification for #{url_hash}: " \
+        "#{error.class}: #{error.message}"
+      )
+      { verification_status: "unverified_error", matched_keywords: [] }
     end
 
     def finalize_verification

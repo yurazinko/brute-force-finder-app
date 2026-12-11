@@ -6,6 +6,15 @@ module Results
 
     sidekiq_retry_in { |count, _| [30.seconds, 2.minutes, 10.minutes][count] || 30.minutes }
 
+    def self.enqueue_after_commit(result_ids, user_id)
+      ids = Array(result_ids).filter_map(&:presence).uniq
+      return if ids.empty? || user_id.blank?
+
+      ActiveRecord.after_all_transactions_commit do
+        ids.each { |result_id| perform_async(result_id, user_id) }
+      end
+    end
+
     def perform(result_id, _user_id = nil)
       result = Result.find_by(id: result_id)
       return if result.nil? || result.verification_status == "verified"
@@ -22,6 +31,8 @@ module Results
       else
         apply_failed_verification(result, fetch_res, keyword_groups)
       end
+
+      SearchCampaigns::LifecycleNotifier.broadcast_result_update(result)
     end
 
     private
@@ -56,35 +67,46 @@ module Results
         result.url,
         strict_mode: result.search.strict_mode?
       )
-      merged_kws = (Array(result.matched_keywords) + Array(rank_result.matched_keywords)).uniq
-
-      result.update!(
-        matched_keywords: merged_kws,
-        relevance_score: rank_result.relevance_score,
-        verification_status: "verified"
-      )
+      if rank_result.verification_status == "verified"
+        result.update!(
+          matched_keywords: Array(rank_result.matched_keywords).uniq,
+          relevance_score: rank_result.relevance_score,
+          verification_status: "verified"
+        )
+      else
+        apply_unverified_page_result(result, fetch_res, keyword_groups, rank_result: rank_result)
+      end
     end
 
-    def apply_unverified_page_result(result, fetch_res, keyword_groups)
+    def apply_unverified_page_result(result, fetch_res, keyword_groups, rank_result: nil)
       attributes = Results::UnverifiedPageScorer.call(
         result,
         text: fetch_res.text,
         keyword_groups: keyword_groups,
-        strict_mode: result.search.strict_mode?
+        strict_mode: result.search.strict_mode?,
+        rank_result: rank_result
       )
       result.update!(attributes)
     end
 
     def apply_failed_verification(result, fetch_res, keyword_groups)
-      attributes = { verification_status: fetch_res.captcha_detected? ? "unverified_captcha" : "unverified_error" }
+      captcha_detected = fetch_res.captcha_detected?
+      strict_mode = result.search.strict_mode?
+      attributes = Results::UnverifiedPageScorer.call(
+        result,
+        text: "",
+        keyword_groups: keyword_groups,
+        strict_mode: strict_mode
+      )
+      attributes[:verification_status] = captcha_detected ? "unverified_captcha" : "unverified_error"
 
-      if fetch_res.captcha_detected? && Results::RelevanceRanker.captcha_candidate?(
+      if captcha_detected && Results::RelevanceRanker.captcha_candidate?(
         result.matched_keywords,
         keyword_groups,
-        strict_mode: result.search.strict_mode?
+        strict_mode: strict_mode
       )
         attributes[:relevance_score] = [
-          result.relevance_score.to_i,
+          attributes[:relevance_score].to_i,
           Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR
         ].max
       end

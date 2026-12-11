@@ -6,11 +6,11 @@ class ApplicationJob
 
   private
 
-  def broadcast_turbo_render(stream_target, template, assigns = {})
+  def broadcast_turbo_render(stream_target, template, locals = {})
     Turbo::StreamsChannel.broadcast_render_to(
       stream_target, :results,
       template: template,
-      assigns: assigns
+      locals: locals
     )
   rescue StandardError => e
     Rails.logger.error("[#{self.class.name}] Turbo broadcast failed: #{e.message}")

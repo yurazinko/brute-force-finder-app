@@ -14,9 +14,14 @@ RSpec.describe SearchCampaigns::ResultHandler, type: :service do
     persisted = double(id: 123)
     allow(Results::DataTransformer).to receive(:process).and_return([{ url: "https://github.com/ruby/ruby" }])
     allow(Results::BatchPersister).to receive(:call).and_return(
-      raw_count: 1, new_count: 1, persisted_results: [persisted]
+      raw_count: 1,
+      new_count: 1,
+      persisted_results: [persisted],
+      new_results: [persisted],
+      verification_result_ids: [123]
     )
-    allow(SearchCampaigns::LifecycleNotifier).to receive(:broadcast_new_results)
+    expect(SearchCampaigns::LifecycleNotifier).to receive(:broadcast_new_results).with(search, [persisted]).ordered
+    expect(Results::VerificationJob).to receive(:enqueue_after_commit).with([123], user.id).ordered
     allow(SearchCampaigns::CountersRefreshScheduler).to receive(:schedule)
 
     create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 100)
@@ -26,13 +31,13 @@ RSpec.describe SearchCampaigns::ResultHandler, type: :service do
     result = described_class.call(prompt, raw_results)
 
     expect(result).to include(raw_count: 1, new_count: 1, total: 3)
-    expect(SearchCampaigns::LifecycleNotifier).to have_received(:broadcast_new_results).with(search, [persisted])
     expect(SearchCampaigns::CountersRefreshScheduler).to have_received(:schedule).with(search)
   end
 
   it "returns zero metrics without scheduling work for blank results" do
     expect(SearchCampaigns::CountersRefreshScheduler).not_to receive(:schedule)
     expect(SearchCampaigns::LifecycleNotifier).not_to receive(:broadcast_new_results)
+    expect(Results::VerificationJob).not_to receive(:enqueue_after_commit)
 
     expect(described_class.call(prompt, { data: [] })).to eq(raw_count: 0, new_count: 0)
   end

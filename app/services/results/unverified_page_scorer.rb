@@ -8,36 +8,44 @@ module Results
     STRICT_SCORE_CEILING = RelevanceRanker::MAX_SCORE_WITHOUT_CAPTCHA - 1
     BALANCED_SCORE_CEILING = 0
 
-    def self.call(result, text:, keyword_groups:, strict_mode:)
-      new(result, text: text, keyword_groups: keyword_groups, strict_mode: strict_mode).call
+    def self.call(result, text:, keyword_groups:, strict_mode:, rank_result: nil)
+      new(
+        result,
+        text: text,
+        keyword_groups: keyword_groups,
+        strict_mode: strict_mode,
+        rank_result: rank_result
+      ).call
     end
 
-    def initialize(result, text:, keyword_groups:, strict_mode:)
+    def initialize(result, text:, keyword_groups:, strict_mode:, rank_result: nil)
       @result = result
       @text = text.to_s
       @keyword_groups = Array(keyword_groups)
       @strict_mode = strict_mode
+      @rank_result = rank_result
     end
 
     def call
       attributes = {
         verification_status: "unverified_error",
-        relevance_score: capped_score(penalized_existing_score)
+        relevance_score: capped_score(penalized_existing_score),
+        matched_keywords: []
       }
       return attributes if @text.blank? || @keyword_groups.empty?
 
-      rank = RelevanceRanker.call(
+      rank = @rank_result || RelevanceRanker.call(
         @result,
         @text,
         @keyword_groups,
         @result.url,
         strict_mode: @strict_mode
       )
+      attributes[:matched_keywords] = Array(rank.matched_keywords).uniq
       return attributes unless rank.verification_status == "verified"
 
       attributes.merge(
-        relevance_score: capped_score(rank.relevance_score.to_i - PENALTY),
-        matched_keywords: (Array(@result.matched_keywords) + Array(rank.matched_keywords)).uniq
+        relevance_score: capped_score(rank.relevance_score.to_i - PENALTY)
       )
     end
 
@@ -46,14 +54,18 @@ module Results
     def penalized_existing_score
       score = @result.relevance_score.to_i
       already_unverified = @result.respond_to?(:verification_status) &&
-                           @result.verification_status == "unverified_error"
+                           @result.verification_status.to_s.start_with?("unverified")
 
       already_unverified ? score : score - PENALTY
     end
 
     def capped_score(score)
-      ceiling = @strict_mode ? STRICT_SCORE_CEILING : BALANCED_SCORE_CEILING
-      [score, ceiling].min
+      # Balanced mode admits results only when a later keyword group is present.
+      # Unverified/degraded content cannot satisfy that admission rule, so it
+      # must remain exactly at zero rather than becoming negative after penalty.
+      return BALANCED_SCORE_CEILING unless @strict_mode
+
+      [score, STRICT_SCORE_CEILING].min
     end
   end
 end
