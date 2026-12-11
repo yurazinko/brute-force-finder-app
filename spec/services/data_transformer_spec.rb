@@ -252,14 +252,33 @@ RSpec.describe Results::DataTransformer, type: :model do
         end
       end
 
-      it "rejects a result when query keywords appear only in the search-engine preview" do
+      it "retains a preview-only match as a neutral pending candidate for page verification" do
         preview_only_result = {
           "url" => "https://example.com/preview-only",
           "title" => "Search result title",
           "content" => "Ruby developer appears in a noisy search-engine preview"
         }
 
-        expect(described_class.process(search, [preview_only_result], prompt)).to be_empty
+        records = described_class.process(search, [preview_only_result], prompt)
+        expect(records.size).to eq(1)
+        record = records.first
+
+        expect(record).to include(
+          content: preview_only_result.fetch("content"),
+          relevance_score: 0,
+          matched_keywords: [],
+          verification_status: "pending"
+        )
+      end
+
+      it "still rejects a result when neither title, URL nor preview has a query signal" do
+        unrelated_result = {
+          "url" => "https://example.com/unrelated",
+          "title" => "General information page",
+          "content" => "A page about cooking, travel and home improvement"
+        }
+
+        expect(described_class.process(search, [unrelated_result], prompt)).to be_empty
       end
 
       it "keeps the search preview for display but never uses it to add relevance signals" do

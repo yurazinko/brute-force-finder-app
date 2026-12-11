@@ -49,12 +49,27 @@ RSpec.describe QuickSearch::ResultBuilder, type: :service do
       end.not_to change(Result, :count)
     end
 
-    it "does not retain results when query keywords appear only in the search-engine preview" do
+    it "retains a preview-only match as a neutral pending candidate for page verification" do
       records = described_class.new(prompt: prompt).build([
         {
           url: "https://example.com/jobs/2",
           title: "Unrelated article",
           content: "Ruby on Rails developer text from a similar jobs widget in the preview"
+        }
+      ])
+
+      expect(records.size).to eq(1)
+      expect(records.first.relevance_score).to eq(0)
+      expect(records.first.matched_keywords).to be_empty
+      expect(records.first.verification_status).to eq("pending")
+    end
+
+    it "does not retain a result when title, URL and preview have no query signals" do
+      records = described_class.new(prompt: prompt).build([
+        {
+          url: "https://example.com/jobs/3",
+          title: "Unrelated article",
+          content: "A general page about cooking and travel"
         }
       ])
 

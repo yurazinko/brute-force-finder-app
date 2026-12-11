@@ -77,6 +77,44 @@ RSpec.describe QuickSearch::Runner, type: :service do
       )
     end
 
+    it "queues page verification when only the search-engine preview hints at a match" do
+      appended_results = []
+      allow(QuickSearch::Store).to receive(:append_results) do |_token, results|
+        appended_results.concat(results)
+      end
+      allow(QuickSearch::Store).to receive(:results) do |_token, user_id:|
+        appended_results
+      end
+      allow(QuickSearch::Store).to receive(:begin_verifications!).and_return(
+        quick_search.merge("status" => "verifying")
+      )
+      allow(QuickSearches::ResultVerificationJob).to receive(:perform_async)
+
+      url = "https://example.com/pages/preview-only"
+      url_hash = Utils::UrlNormalizer.hash(url)
+      allow(SearchEngines::ResultsCollector).to receive(:call) do |_search_query, _options, on_engine_start:, &on_batch|
+        collector = SearchEngines::Searxng::RawResultsCollector
+        on_engine_start.call(collector)
+        on_batch.call(
+          [{ url: url, title: "Generic result", content: "Ruby appears in a noisy sidebar preview", engine: "SearXNG" }],
+          collector.name
+        )
+        { failed_engines: [], error: nil }
+      end
+
+      described_class.new(token: token, user_id: user.id).call
+
+      expect(appended_results).to contain_exactly(
+        hash_including(
+          "url" => url,
+          "relevance_score" => 0,
+          "matched_keywords" => [],
+          "verification_status" => "pending"
+        )
+      )
+      expect(QuickSearches::ResultVerificationJob).to have_received(:perform_async).with(token, user.id, url_hash)
+    end
+
     it "schedules page verification when the engine snippets contain only partial matches" do
       allow(QuickSearch::Store).to receive(:results).with(token, user_id: user.id).and_return([
                                                                                                 search_result.merge("verification_status" => "pending", "relevance_score" => 25)

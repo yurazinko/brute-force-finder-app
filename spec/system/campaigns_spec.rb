@@ -71,10 +71,10 @@ RSpec.describe "Search Campaigns", type: :system do
     expect(page).not_to have_css("#search_success_status")
   end
 
-  it "does not persist a search result when query keywords appear only in its preview" do
+  it "persists preview-only matches as pending candidates without exposing preview-derived relevance" do
     search, _category, target = create_system_campaign(
       user: user,
-      title: "Preview Isolation Campaign",
+      title: "Preview Candidate Campaign",
       status: "processing"
     )
     prompt = search.prompts.find_by!(target: target, full_query_text: "site:#{target.domain} ruby developer")
@@ -88,9 +88,18 @@ RSpec.describe "Search Campaigns", type: :system do
           content: "Ruby developer roles mentioned in the footer and similar jobs sidebar"
         }
       ])
-    end.not_to change { search.results.count }
+    end.to change { search.results.count }.by(1)
+
+    candidate = search.results.find_by!(url: url)
+    expect(candidate).to have_attributes(
+      relevance_score: 0,
+      matched_keywords: [],
+      verification_status: "pending"
+    )
 
     visit search_path(search)
+    # Strict Inbox does not expose a neutral preview-only candidate before the
+    # actual page has been fetched and ranked.
     expect(page).not_to have_content("Marketing Assistant")
   end
 

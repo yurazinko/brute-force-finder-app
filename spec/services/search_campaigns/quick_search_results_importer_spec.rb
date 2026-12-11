@@ -108,6 +108,28 @@ RSpec.describe SearchCampaigns::QuickSearchResultsImporter, type: :service do
     expect(imported.matched_keywords).to eq(["Ruby"])
   end
 
+  it "imports a preview-only match as a neutral pending page-verification candidate" do
+    allow(QuickSearch::Store).to receive(:results).with(token).and_return([
+      records.first.merge(
+        "title" => "Generic search result",
+        "content" => "Ruby appears in an unrelated recommendation widget",
+        "relevance_score" => 95,
+        "matched_keywords" => ["Ruby"],
+        "verification_status" => "verified"
+      )
+    ])
+
+    expect(described_class.new(search: search, token: token).call).to eq(1)
+
+    imported = search.results.find_by!(url_hash: "job-hash")
+    expect(imported).to have_attributes(
+      relevance_score: 0,
+      matched_keywords: [],
+      verification_status: "pending"
+    )
+    expect(Results::VerificationJob).to have_received(:enqueue_after_commit).with([imported.id], user.id)
+  end
+
   it "does not import a result whose preview only matches the previous quick-search query" do
     search.update!(query_conditions: "rails")
 

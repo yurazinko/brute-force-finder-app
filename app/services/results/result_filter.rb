@@ -2,7 +2,7 @@
 
 module Results
   class ResultFilter
-    attr_reader :rank_result, :matched_pattern
+    attr_reader :rank_result, :matched_pattern, :candidate_source
 
     def initialize(result, prompt, search = nil)
       @result = result.with_indifferent_access
@@ -13,6 +13,7 @@ module Results
       @keyword_groups = DorkParser.parse_groups(prompt&.full_query_text)
       @rank_result = nil
       @matched_pattern = nil
+      @candidate_source = nil
     end
 
     def valid?
@@ -27,7 +28,20 @@ module Results
         **ranker_options
       )
       @rank_result = pending_candidate_rank(candidate_rank)
-      @rank_result.valid?
+
+      if @rank_result.valid?
+        @candidate_source = :title_or_url
+        return true
+      end
+
+      return false unless preview_hint?
+
+      # Do not copy preview matches into matched_keywords or relevance_score.
+      # A preview-only candidate starts neutral and remains pending until the
+      # fetched page's extracted main content is ranked by VerificationJob.
+      @candidate_source = :preview
+      @rank_result = preview_candidate_rank
+      true
     end
 
     private
@@ -46,13 +60,15 @@ module Results
       @search.respond_to?(:strict_mode?) ? { strict_mode: @search.strict_mode? } : {}
     end
 
-    # Search-engine preview content is untrusted metadata. It may contain
-    # snippets assembled from sidebars, footers, recommendations and unrelated
-    # page sections, so it must never influence candidate relevance or page
-    # verification. Only the result title and URL may be used before fetching
-    # and extracting the actual page content.
+    # The title and URL are trusted candidate metadata. They may contribute
+    # provisional signals, but the result is still marked pending until the
+    # fetched page's extracted main content is checked.
     def title_and_url_text
       [@result[:title], @url].compact.join(" ")
+    end
+
+    def preview_hint?
+      PreviewCandidateDetector.call(@result[:content], @keyword_groups)
     end
 
     def pending_candidate_rank(candidate_rank)
@@ -63,6 +79,15 @@ module Results
         matched_keywords: candidate_rank.matched_keywords,
         verification_status: "pending",
         valid?: candidate_rank.valid?
+      )
+    end
+
+    def preview_candidate_rank
+      RelevanceRanker::RankResult.new(
+        relevance_score: 0,
+        matched_keywords: [],
+        verification_status: "pending",
+        valid?: true
       )
     end
   end

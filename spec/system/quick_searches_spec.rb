@@ -167,7 +167,7 @@ RSpec.describe "Quick Search", type: :system do
     end
   end
 
-  it "does not import a result when query keywords appear only in the search-engine preview" do
+  it "imports preview-only matches only as pending candidates for real page verification" do
     user = create_system_user
     sign_in_through_ui(user)
     token, result_hash = seed_completed_quick_search(
@@ -191,9 +191,14 @@ RSpec.describe "Quick Search", type: :system do
       end.to change(Search, :count).by(1)
 
       campaign = user.searches.order(:id).last
-      expect(campaign.results).to be_empty
-      expect(campaign.results.find_by(url_hash: result_hash)).to be_nil
-      expect(page).to have_content("no Quick Search results were available to transfer")
+      imported = campaign.results.find_by!(url_hash: result_hash)
+      expect(imported).to have_attributes(
+        relevance_score: 0,
+        matched_keywords: [],
+        verification_status: "pending"
+      )
+      expect(imported.content).to include("similar jobs, footer and sidebar")
+      expect(page).to have_css("h1", text: campaign.title)
     ensure
       clear_seeded_quick_search(token)
     end

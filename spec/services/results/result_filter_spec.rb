@@ -81,7 +81,7 @@ RSpec.describe Results::ResultFilter, type: :service do
         )
       end
 
-      it "does not retain a candidate when keywords occur only in search-engine preview content" do
+      it "uses preview matches only as a hint to queue real page verification" do
         preview_only = valid_result.merge(
           "title" => "Generic search result",
           "content" => "Ruby developer text copied from an unrelated footer and sidebar"
@@ -96,8 +96,42 @@ RSpec.describe Results::ResultFilter, type: :service do
           strict_mode: false
         ).and_call_original
 
+        expect(filter.valid?).to be(true)
+        expect(filter.candidate_source).to eq(:preview)
+        expect(filter.rank_result).to have_attributes(
+          relevance_score: 0,
+          matched_keywords: [],
+          verification_status: "pending",
+          valid?: true
+        )
+      end
+
+      it "does not retain a candidate when the preview does not contain any query keyword" do
+        unrelated_preview = valid_result.merge(
+          "title" => "Generic search result",
+          "content" => "A general article about cooking and travel"
+        )
+        filter = described_class.new(unrelated_preview, prompt, search)
+
         expect(filter.valid?).to be(false)
+        expect(filter.candidate_source).to be_nil
         expect(filter.rank_result.matched_keywords).to be_empty
+      end
+
+      it "uses a partial preview match only to enqueue verification without exposing matched terms" do
+        allow(Results::DorkParser).to receive(:parse_groups).with(prompt.full_query_text)
+          .and_return([%w[ruby], %w[developer], %w[remote]])
+        preview_only = valid_result.merge(
+          "title" => "Generic result",
+          "content" => "Developer mention in a search result preview"
+        )
+        filter = described_class.new(preview_only, prompt, search)
+
+        expect(filter.valid?).to be(true)
+        expect(filter.candidate_source).to eq(:preview)
+        expect(filter.rank_result.matched_keywords).to be_empty
+        expect(filter.rank_result.relevance_score).to eq(0)
+        expect(filter.rank_result.verification_status).to eq("pending")
       end
 
       it "uses title and URL signals only and keeps candidates pending until page verification" do
