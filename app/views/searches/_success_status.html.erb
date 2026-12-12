@@ -1,0 +1,14 @@
+<% if message.present? %>
+  <div id="search_success_status"
+       class="flex items-start gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-2 text-[11px] text-emerald-300"
+       role="status"
+       aria-live="polite">
+    <span class="shrink-0" aria-hidden="true">✓</span>
+    <div class="min-w-0">
+      <span class="mr-1 font-semibold uppercase tracking-wider text-emerald-400/80">Last source outcome:</span>
+      <span class="break-words"><%= message %></span>
+    </div>
+  </div>
+<% else %>
+  <div id="search_success_status" class="hidden" aria-live="polite"></div>
+<% end %>

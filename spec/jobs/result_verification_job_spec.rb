@@ -29,7 +29,8 @@ RSpec.describe Results::VerificationJob, type: :job do
     instance_double(
       Results::RelevanceRanker::RankResult,
       relevance_score: 100,
-      matched_keywords: ["rails"]
+      matched_keywords: ["rails"],
+      verification_status: "verified"
     )
   end
 
@@ -38,6 +39,31 @@ RSpec.describe Results::VerificationJob, type: :job do
     allow(Results::StreamingPageFetcher).to receive(:fetch_and_match).and_return(fetch_result)
     allow(Results::RelevanceRanker).to receive(:call).and_return(rank_result)
     allow(Rails.cache).to receive(:write).and_return(true)
+    allow(SearchCampaigns::LifecycleNotifier).to receive(:broadcast_result_update)
+  end
+
+  describe ".enqueue_after_commit" do
+    let(:user) { create(:user) }
+
+    it "waits for the outer transaction to commit before enqueueing jobs" do
+      commit_callback = nil
+      allow(ActiveRecord).to receive(:after_all_transactions_commit) do |&block|
+        commit_callback = block
+      end
+      expect(described_class).to receive(:perform_async).with(123, user.id).once
+
+      described_class.enqueue_after_commit([123, 123, nil], user.id)
+
+      expect(commit_callback).to be_a(Proc)
+      commit_callback.call
+    end
+
+    it "does not register a callback when there are no result ids or tenant" do
+      expect(ActiveRecord).not_to receive(:after_all_transactions_commit)
+
+      described_class.enqueue_after_commit([], 1)
+      described_class.enqueue_after_commit([123], nil)
+    end
   end
 
   describe "#perform" do
@@ -84,13 +110,14 @@ RSpec.describe Results::VerificationJob, type: :job do
         described_class.new.perform(result.id)
       end
 
-      it "updates result with merged keywords, normalized relevance score, and verified status" do
+      it "replaces preview keywords with page keywords and marks the result verified" do
         described_class.new.perform(result.id)
         result.reload
 
         expect(result.verification_status).to eq("verified")
         expect(result.relevance_score).to eq(100)
-        expect(result.matched_keywords).to contain_exactly("ruby", "rails")
+        expect(result.matched_keywords).to eq(["rails"])
+        expect(SearchCampaigns::LifecycleNotifier).to have_received(:broadcast_result_update).with(result)
       end
 
       it "attempts to acquire domain throttle lock atomically at the start" do
@@ -99,6 +126,92 @@ RSpec.describe Results::VerificationJob, type: :job do
           .and_call_original
 
         described_class.new.perform(result.id)
+      end
+    end
+
+    context "when extraction succeeds but the page does not match every query group" do
+      it "does not mark the result verified from the search-engine preview" do
+        result.update!(relevance_score: 80, matched_keywords: %w[ruby rails])
+        partial_page_rank = instance_double(
+          Results::RelevanceRanker::RankResult,
+          relevance_score: 50,
+          matched_keywords: ["ruby"],
+          verification_status: "pending"
+        )
+        allow(Results::RelevanceRanker).to receive(:call).and_return(partial_page_rank)
+
+        described_class.new.perform(result.id)
+        result.reload
+
+        expect(result.verification_status).to eq("unverified_error")
+        expect(result.relevance_score).to eq(55)
+        expect(result.matched_keywords).to eq(["ruby"])
+      end
+    end
+
+    context "when page extraction is degraded but semantic content was recovered" do
+      let(:fetch_result) do
+        instance_double(
+          Results::PageFetcher::FetchResult,
+          status: :degraded,
+          text: "Main page content mentions rails and remote work.",
+          captcha_detected?: false
+        )
+      end
+
+      before do
+        search.update!(query_conditions: "rails remote")
+        allow(Results::DorkParser).to receive(:parse_groups).and_call_original
+        allow(Results::RelevanceRanker).to receive(:call).and_call_original
+      end
+
+      it "keeps the result unverified, applies the 25-point penalty and caps it below the strict inbox threshold" do
+        described_class.new.perform(result.id)
+        result.reload
+
+        expect(result.verification_status).to eq("unverified_error")
+        expect(result.relevance_score).to eq(74)
+        expect(result.matched_keywords).to contain_exactly("rails", "remote")
+      end
+
+      it "does not merge fallback keywords unless every keyword group matches in the recovered content" do
+        partial_rank = instance_double(
+          Results::RelevanceRanker::RankResult,
+          relevance_score: 50,
+          matched_keywords: ["rails"],
+          verification_status: "pending"
+        )
+        allow(Results::RelevanceRanker).to receive(:call).and_return(partial_rank)
+        original_score = result.relevance_score
+
+        described_class.new.perform(result.id)
+        result.reload
+
+        expect(result.verification_status).to eq("unverified_error")
+        expect(result.relevance_score).to eq([original_score - 25, 74].min)
+        expect(result.matched_keywords).to eq(["rails"])
+      end
+    end
+
+    context "when main-content extraction completely fails" do
+      let(:fetch_result) do
+        instance_double(
+          Results::PageFetcher::FetchResult,
+          status: :extraction_failed,
+          text: "",
+          captcha_detected?: false
+        )
+      end
+
+      it "marks the result unverified and applies the fallback penalty without inventing matches" do
+        original_score = result.relevance_score
+
+        described_class.new.perform(result.id)
+        result.reload
+
+        expect(result.verification_status).to eq("unverified_error")
+        expect(result.relevance_score).to eq([original_score - 25, 74].min)
+        expect(result.matched_keywords).to be_empty
       end
     end
 
@@ -112,12 +225,13 @@ RSpec.describe Results::VerificationJob, type: :job do
         )
       end
 
-      it "marks the result as unverified and applies the benefit-of-the-doubt floor for a primary match" do
+      it "marks the result unverified, removes preview matches and applies the CAPTCHA floor for a candidate" do
         described_class.new.perform(result.id)
         result.reload
 
         expect(result.verification_status).to eq("unverified_captcha")
         expect(result.relevance_score).to eq(Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR)
+        expect(result.matched_keywords).to be_empty
       end
 
       it "does not boost a result when the primary group did not match" do
@@ -125,7 +239,8 @@ RSpec.describe Results::VerificationJob, type: :job do
 
         described_class.new.perform(result.id)
 
-        expect(result.reload.relevance_score).to eq(-100)
+        expect(result.reload.relevance_score).to eq(-125)
+        expect(result.reload.matched_keywords).to be_empty
       end
 
       it "does not let a primary-only CAPTCHA candidate bypass balanced mode's secondary-group requirement" do
@@ -135,6 +250,7 @@ RSpec.describe Results::VerificationJob, type: :job do
         described_class.new.perform(result.id)
 
         expect(result.reload.relevance_score).to eq(0)
+        expect(result.reload.matched_keywords).to be_empty
       end
 
       it "keeps a balanced CAPTCHA candidate above the floor when primary and a later group matched" do
@@ -144,6 +260,7 @@ RSpec.describe Results::VerificationJob, type: :job do
         described_class.new.perform(result.id)
 
         expect(result.reload.relevance_score).to eq(Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR)
+        expect(result.reload.matched_keywords).to be_empty
       end
     end
 
@@ -157,13 +274,14 @@ RSpec.describe Results::VerificationJob, type: :job do
         )
       end
 
-      it "updates verification_status to unverified_error without changing the score" do
+      it "penalizes an unverified preview candidate and removes its provisional matches" do
         original_score = result.relevance_score
         described_class.new.perform(result.id)
         result.reload
 
         expect(result.verification_status).to eq("unverified_error")
-        expect(result.relevance_score).to eq(original_score)
+        expect(result.relevance_score).to eq([original_score - 25, 74].min)
+        expect(result.matched_keywords).to be_empty
       end
     end
   end

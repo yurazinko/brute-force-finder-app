@@ -1,0 +1,2 @@
+<% message = defined?(@message) ? @message : local_assigns[:message] %>
+<%= turbo_stream.replace "search_success_status", partial: "searches/success_status", locals: { message: message } %>

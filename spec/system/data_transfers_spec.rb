@@ -54,6 +54,10 @@ RSpec.describe "Database Sync & Backups", type: :system do
     )
     click_button "Upload & Sync Database"
 
+    # The form is submitted asynchronously through Turbo. The replacement is
+    # rendered after perform_async has returned, so wait for that response
+    # before inspecting Sidekiq's fake queue from the spec thread.
+    expect(page).to have_css("#import", text: "File uploaded. Starting sync...")
     expect(Database::DataImportJob.jobs.size).to eq(1)
     args = Database::DataImportJob.jobs.last.fetch("args")
     expect(args.second).to eq(user.id)

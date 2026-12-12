@@ -72,13 +72,34 @@ RSpec.describe Results::Query, type: :query do
     let(:search) { create(:search, user: user, show_acknowledged: false, relevance_mode: "strict") }
 
     let!(:fully_relevant) do
-      create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 100, title: "Perfect Match")
+      create(
+        :result,
+        search: search,
+        status: "unread",
+        acknowledged: false,
+        relevance_score: 100,
+        title: "Perfect Match"
+      )
     end
     let!(:partial_relevant) do
-      create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 50, title: "Partial Match")
+      create(
+        :result,
+        search: search,
+        status: "unread",
+        acknowledged: false,
+        relevance_score: 50,
+        title: "Partial Match"
+      )
     end
     let!(:near_full_partial) do
-      create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 74, title: "Almost Full Match")
+      create(
+        :result,
+        search: search,
+        status: "unread",
+        acknowledged: false,
+        relevance_score: 74,
+        title: "Almost Full Match"
+      )
     end
     let!(:irrelevant) do
       create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 0, title: "No Match")
@@ -100,6 +121,60 @@ RSpec.describe Results::Query, type: :query do
       expect(results).to contain_exactly(partial_relevant, near_full_partial, irrelevant)
     end
   end
+
+  context "when page extraction remains unverified" do
+    let(:strict_search) { create(:search, user: user, relevance_mode: "strict") }
+    let(:balanced_search) { create(:search, user: user, relevance_mode: "balanced") }
+    let!(:strict_unverified) do
+      create(
+        :result,
+        search: strict_search,
+        status: "unread",
+        acknowledged: false,
+        relevance_score: 74,
+        verification_status: "unverified_error"
+      )
+    end
+    let!(:balanced_unverified) do
+      create(
+        :result,
+        search: balanced_search,
+        status: "unread",
+        acknowledged: false,
+        relevance_score: 0,
+        verification_status: "unverified_error"
+      )
+    end
+
+    it "keeps strict-mode fallback results out of the normal inbox" do
+      results = described_class.call(strict_search.results, {}, search: strict_search)
+
+      expect(results).to be_empty
+    end
+
+    it "keeps strict-mode fallback results available in the less-relevant feed" do
+      results = described_class.call(
+        strict_search.results,
+        { show_less_relevant: "true" },
+        search: strict_search
+      )
+
+      expect(results).to contain_exactly(strict_unverified)
+    end
+
+    it "keeps balanced-mode fallback results at the zero-score boundary" do
+      normal_results = described_class.call(balanced_search.results, {}, search: balanced_search)
+      less_relevant_results = described_class.call(
+        balanced_search.results,
+        { show_less_relevant: "true" },
+        search: balanced_search
+      )
+
+      expect(normal_results).to be_empty
+      expect(less_relevant_results).to contain_exactly(balanced_unverified)
+    end
+  end
+
   context "when the global feed contains searches with different relevance modes" do
     let(:balanced_search) { create(:search, user: user, relevance_mode: "balanced") }
     let(:strict_search) { create(:search, user: user, relevance_mode: "strict") }

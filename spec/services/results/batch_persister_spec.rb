@@ -50,7 +50,13 @@ RSpec.describe Results::BatchPersister, type: :service do
 
       it "returns zero counts and does not insert anything" do
         expect { subject }.not_to change(Result, :count)
-        expect(subject).to eq({ raw_count: 0, new_count: 0, persisted_results: [] })
+        expect(subject).to eq(
+          raw_count: 0,
+          new_count: 0,
+          persisted_results: [],
+          new_results: [],
+          verification_result_ids: []
+        )
       end
 
       context "when nil is passed" do
@@ -58,7 +64,13 @@ RSpec.describe Results::BatchPersister, type: :service do
 
         it "returns zero counts safely" do
           expect { subject }.not_to change(Result, :count)
-          expect(subject).to eq({ raw_count: 0, new_count: 0, persisted_results: [] })
+          expect(subject).to eq(
+            raw_count: 0,
+            new_count: 0,
+            persisted_results: [],
+            new_results: [],
+            verification_result_ids: []
+          )
         end
       end
     end
@@ -80,6 +92,13 @@ RSpec.describe Results::BatchPersister, type: :service do
         expect(res1.status).to eq("unread")
         expect(res1.acknowledged).to be(false)
         expect(res1.verification_status).to eq("pending")
+      end
+
+      it "returns the new pending result ids for post-commit verification" do
+        metrics = subject
+
+        expect(metrics[:verification_result_ids]).to match_array(metrics[:new_results].map(&:id))
+        expect(metrics[:new_results].size).to eq(2)
       end
 
       it "returns correct raw_count and new_count metrics" do
@@ -139,6 +158,8 @@ RSpec.describe Results::BatchPersister, type: :service do
           new_count: 1
         )
         expect(subject[:persisted_results].size).to eq(1)
+        expect(subject[:new_results].size).to eq(1)
+        expect(subject[:verification_result_ids]).to match_array(subject[:new_results].map(&:id))
       end
     end
 
@@ -186,6 +207,8 @@ RSpec.describe Results::BatchPersister, type: :service do
           new_count: 0
         )
         expect(subject[:persisted_results].size).to eq(1)
+        expect(subject[:new_results]).to be_empty
+        expect(subject[:verification_result_ids]).to be_empty
       end
 
       context "when the existing record is already verified" do
@@ -200,9 +223,8 @@ RSpec.describe Results::BatchPersister, type: :service do
           expect(existing_result.relevance_score).to eq(100)
         end
 
-        it "does not enqueue another verification job for the already verified row" do
-          expect(Results::VerificationJob).not_to receive(:perform_async)
-          subject
+        it "does not return an already verified row for page verification" do
+          expect(subject[:verification_result_ids]).to be_empty
         end
       end
     end

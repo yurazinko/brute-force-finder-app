@@ -34,6 +34,75 @@ RSpec.describe "Search Campaigns", type: :system do
     expect(page).to have_button("Pause")
   end
 
+  it "streams new campaign results and keeps source updates in the live console" do
+    search, _category, target = create_system_campaign(
+      user: user,
+      title: "Live Result Broadcast Campaign",
+      status: "processing"
+    )
+    visit search_path(search)
+
+    # Do not publish until the browser has actually subscribed to the campaign stream.
+    expect(page).to have_css("turbo-cable-stream-source[connected]")
+
+    result = create_system_result(
+      search: search,
+      target: target,
+      title: "Live streamed campaign result"
+    )
+    SearchCampaigns::LifecycleNotifier.broadcast_new_results(search, [result])
+
+    expect(page).to have_css("#result_#{result.id}", text: "Live streamed campaign result")
+
+    Prompts::ProcessorJob.new.send(
+      :broadcast_success_status,
+      search,
+      target.domain,
+      raw_count: 1,
+      new_count: 1
+    )
+    expect(page).to have_css("#live_tracker_message", text: /Imported 1 NEW leads/)
+    expect(page).not_to have_css("#search_success_status")
+
+    search.update!(status: "completed")
+    SearchCampaigns::LifecycleNotifier.broadcast_status(search.reload)
+
+    expect(page).to have_css("#live_tracker_message", text: /Imported 1 NEW leads/)
+    expect(page).not_to have_css("#search_success_status")
+  end
+
+  it "persists preview-only matches as pending candidates without exposing preview-derived relevance" do
+    search, _category, target = create_system_campaign(
+      user: user,
+      title: "Preview Candidate Campaign",
+      status: "processing"
+    )
+    prompt = search.prompts.find_by!(target: target, full_query_text: "site:#{target.domain} ruby developer")
+    url = "https://#{target.domain}/careers/marketing-assistant"
+
+    expect do
+      SearchCampaigns::ResultHandler.call(prompt, data: [
+                                            {
+                                              url: url,
+                                              title: "Marketing Assistant",
+                                              content: "Ruby developer roles mentioned in the footer and similar jobs sidebar"
+                                            }
+                                          ])
+    end.to change { search.results.count }.by(1)
+
+    candidate = search.results.find_by!(url: url)
+    expect(candidate).to have_attributes(
+      relevance_score: 0,
+      matched_keywords: [],
+      verification_status: "pending"
+    )
+
+    visit search_path(search)
+    # Strict Inbox does not expose a neutral preview-only candidate before the
+    # actual page has been fetched and ranked.
+    expect(page).not_to have_content("Marketing Assistant")
+  end
+
   it "pauses and resumes campaign scans through the action buttons" do
     search, = create_system_campaign(user: user, title: "Pause Resume Campaign")
     visit search_path(search)
@@ -56,6 +125,10 @@ RSpec.describe "Search Campaigns", type: :system do
       click_button "Complete"
     end
 
+    # The form is submitted through Turbo. Wait for the server-rendered status
+    # badge before reading the record from the test connection; click_button
+    # only dispatches the browser event and does not await the stream response.
+    expect(page).to have_css("#search_#{search.id}_badge", text: /scheduled/i)
     expect(search.reload.status).to eq("completed")
     expect(page).to have_content("Campaign completed.")
   end

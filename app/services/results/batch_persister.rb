@@ -11,16 +11,21 @@ module Results
       title = EXCLUDED.title,
       content = EXCLUDED.content,
       engine = EXCLUDED.engine,
-      matched_keywords = EXCLUDED.matched_keywords,
+      matched_keywords = CASE
+        WHEN results.verification_status <> 'pending'
+          AND EXCLUDED.verification_status = 'pending'
+        THEN results.matched_keywords
+        ELSE EXCLUDED.matched_keywords
+      END,
       relevance_score = CASE
-        WHEN results.verification_status = 'verified'
-          AND EXCLUDED.verification_status <> 'verified'
+        WHEN results.verification_status <> 'pending'
+          AND EXCLUDED.verification_status = 'pending'
         THEN results.relevance_score
         ELSE EXCLUDED.relevance_score
       END,
       verification_status = CASE
-        WHEN results.verification_status = 'verified'
-          AND EXCLUDED.verification_status <> 'verified'
+        WHEN results.verification_status <> 'pending'
+          AND EXCLUDED.verification_status = 'pending'
         THEN results.verification_status
         ELSE EXCLUDED.verification_status
       END,
@@ -46,7 +51,7 @@ module Results
     private
 
     def empty_result
-      { raw_count: 0, new_count: 0, persisted_results: [] }
+      { raw_count: 0, new_count: 0, persisted_results: [], new_results: [], verification_result_ids: [] }
     end
 
     def tenant_id
@@ -64,15 +69,31 @@ module Results
     end
 
     def persist_all_batches
-      total_new = 0
-      all_persisted = []
+      totals = batch_totals
       prepare_and_deduplicate(@result_records).each_slice(BATCH_SIZE) do |batch|
-        new_count, persisted = process_batch(batch)
-        total_new += new_count
-        all_persisted.concat(persisted)
+        accumulate_batch(batch, totals)
       end
 
-      { raw_count: @result_records.size, new_count: total_new, persisted_results: all_persisted }
+      batch_result(totals)
+    end
+
+    def batch_totals
+      { new_count: 0, persisted_results: [], new_results: [], verification_ids: [] }
+    end
+
+    def accumulate_batch(batch, totals)
+      new_count, persisted, new_results, verification_ids = process_batch(batch)
+      totals[:new_count] += new_count
+      totals[:persisted_results].concat(persisted)
+      totals[:new_results].concat(new_results)
+      totals[:verification_ids].concat(verification_ids)
+    end
+
+    def batch_result(totals)
+      totals.slice(:new_count, :persisted_results, :new_results).merge(
+        raw_count: @result_records.size,
+        verification_result_ids: totals[:verification_ids].uniq
+      )
     end
 
     def prepare_and_deduplicate(records)
@@ -85,7 +106,8 @@ module Results
 
     def process_batch(batch)
       existing = fetch_existing_records(batch)
-      [calculate_new_records(batch, existing), persist_records!(batch, existing)]
+      persisted, new_results, verification_ids = persist_records!(batch, existing)
+      [calculate_new_records(batch, existing), persisted, new_results, verification_ids]
     end
 
     def persist_records!(batch, existing)
@@ -94,7 +116,13 @@ module Results
       end
       global_ack = existing.each_with_object(Set.new) { |(_, h, ack), set| set << h if ack == true }
 
-      execute_upsert(batch.map { |r| build_db_payload(r, global_ack) }, existing_search_hashes)
+      payload_builder = PayloadBuilder.new(
+        search_id: @search_id,
+        target: @target,
+        global_ack_set: global_ack
+      )
+      enriched_records = batch.map { |record| payload_builder.call(record) }
+      UpsertExecutor.new(@search).call(enriched_records, existing_search_hashes)
     end
 
     def fetch_existing_records(batch)
@@ -111,67 +139,6 @@ module Results
     def calculate_new_records(batch, existing)
       search_hashes = existing.each_with_object(Set.new) { |(id, h), set| set << h if id == @search_id }
       batch.count { |r| search_hashes.exclude?(r[:url_hash]) }
-    end
-
-    def build_db_payload(record, global_ack_set) # rubocop:disable Metrics/MethodLength,Metrics/CyclomaticComplexity,Metrics/PerceivedComplexity
-      current_time = Time.current
-      url_hash = record[:url_hash]
-
-      {
-        search_id: @search_id,
-        url: record[:url],
-        url_hash: url_hash,
-        title: record[:title],
-        content: record[:content],
-        engine: record[:engine],
-        status: record[:status] || "unread",
-        acknowledged: global_ack_set.include?(url_hash),
-        relevance_score: record[:relevance_score] || 0,
-        matched_keywords: record[:matched_keywords] || [],
-        verification_status: record[:verification_status] || "pending",
-        target_id: @target&.id,
-        target_domain: @target&.domain,
-        target_pattern: record[:target_pattern],
-        created_at: record[:created_at] || current_time,
-        updated_at: record[:updated_at] || current_time
-      }
-    end
-
-    def execute_upsert(enriched_records, existing_search_hashes = Set.new)
-      inserted_rows = upsert_records(enriched_records)
-      schedule_for_verification(inserted_rows, existing_search_hashes)
-      fetch_persisted_results(inserted_rows)
-    end
-
-    def upsert_records(enriched_records)
-      result_data = nil
-      ActiveRecord::Base.transaction(requires_new: true) do
-        result_data = Result.upsert_all(
-          enriched_records,
-          unique_by: %i[search_id url_hash],
-          on_duplicate: ON_DUPLICATE_SQL,
-          record_timestamps: false,
-          returning: %i[id url_hash verification_status]
-        )
-      end
-      result_data.rows.map { |id, url_hash, status| { id: id, url_hash: url_hash, status: status } }
-    end
-
-    def fetch_persisted_results(inserted_rows)
-      inserted_ids = inserted_rows.pluck(:id)
-      Result.select(UI_ATTRIBUTES)
-            .where(id: inserted_ids, acknowledged: [false, @search.show_acknowledged].uniq)
-            .to_a
-    end
-
-    def schedule_for_verification(inserted_rows, existing_search_hashes)
-      inserted_rows.each do |row|
-        next if existing_search_hashes.include?(row[:url_hash])
-
-        if row[:status] == "pending" || row[:status].to_s.start_with?("unverified")
-          Results::VerificationJob.perform_async(row[:id], @search.user_id)
-        end
-      end
     end
   end
 end

@@ -15,7 +15,11 @@ module SearchCampaigns
       return { raw_count: 0, new_count: 0 } if @scraped_data.blank?
 
       metrics, total = process_and_persist_batch
-      SearchCampaigns::LifecycleNotifier.broadcast_new_results(@search, metrics[:persisted_results])
+      # Register the append broadcast first. The verification jobs are queued
+      # only after the append has been published, so a fast verifier cannot
+      # broadcast a card replacement before the card exists in the DOM.
+      SearchCampaigns::LifecycleNotifier.broadcast_new_results(@search, metrics[:new_results])
+      Results::VerificationJob.enqueue_after_commit(metrics[:verification_result_ids], @search.user_id)
       build_response(metrics, total)
     rescue StandardError => e
       report_and_reraise(e)

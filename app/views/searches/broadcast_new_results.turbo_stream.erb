@@ -1,5 +1,8 @@
+<% new_results = local_assigns.fetch(:new_results) { @new_results } %>
+<% search = local_assigns.fetch(:search) { @search } %>
 <% if new_results.present? %>
   <%= turbo_stream.append "results_pool_list" do %>
-    <%= render partial: "results/result_card", collection: new_results, as: :result %>
+    <%= render partial: "results/result_card", collection: new_results, as: :result,
+               locals: { search: search } %>
   <% end %>
 <% end %>

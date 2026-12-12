@@ -15,8 +15,8 @@ module Results
     CAPTCHA_SCORE_FLOOR = 25
     MAX_SCORE_WITHOUT_CAPTCHA = MAX_SCORE - CAPTCHA_SCORE_FLOOR
 
-    def self.call(result, snippet_text, keyword_groups, url, strict_mode: nil)
-      new(result, snippet_text, keyword_groups, url, strict_mode: strict_mode).call
+    def self.call(result, text, keyword_groups, url, strict_mode: nil)
+      new(result, text, keyword_groups, url, strict_mode: strict_mode).call
     end
 
     def self.matched_group_flags(matched_keywords, keyword_groups)
@@ -46,9 +46,9 @@ module Results
     end
     private_class_method :normalize_keyword
 
-    def initialize(result, snippet_text, keyword_groups, url, strict_mode: nil)
+    def initialize(result, text, keyword_groups, url, strict_mode: nil)
       @result = result
-      @snippet_text = snippet_text.to_s
+      @text = text.to_s
       @keyword_groups = parse_keyword_groups(keyword_groups)
       @url = url
       @explicit_strict_mode = strict_mode
@@ -57,7 +57,7 @@ module Results
     def call
       return empty_rank if @keyword_groups.empty?
 
-      evaluation = evaluate_text(@snippet_text)
+      evaluation = evaluate_text(@text)
       status = evaluation[:all_matched] ? "verified" : "pending"
 
       build_rank(evaluation, status)
