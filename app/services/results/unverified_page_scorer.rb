@@ -27,29 +27,42 @@ module Results
     end
 
     def call
-      attributes = {
+      attributes = base_attributes
+      return attributes unless rankable_content?
+
+      apply_rank(attributes, rank_result)
+    end
+
+    private
+
+    def base_attributes
+      {
         verification_status: "unverified_error",
         relevance_score: capped_score(penalized_existing_score),
         matched_keywords: []
       }
-      return attributes if @text.blank? || @keyword_groups.empty?
+    end
 
-      rank = @rank_result || RelevanceRanker.call(
+    def rankable_content?
+      @text.present? && !@keyword_groups.empty?
+    end
+
+    def rank_result
+      @rank_result || RelevanceRanker.call(
         @result,
         @text,
         @keyword_groups,
         @result.url,
         strict_mode: @strict_mode
       )
+    end
+
+    def apply_rank(attributes, rank)
       attributes[:matched_keywords] = Array(rank.matched_keywords).uniq
       return attributes unless rank.verification_status == "verified"
 
-      attributes.merge(
-        relevance_score: capped_score(rank.relevance_score.to_i - PENALTY)
-      )
+      attributes.merge(relevance_score: capped_score(rank.relevance_score.to_i - PENALTY))
     end
-
-    private
 
     def penalized_existing_score
       score = @result.relevance_score.to_i

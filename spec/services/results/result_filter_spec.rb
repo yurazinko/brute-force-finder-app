@@ -120,7 +120,7 @@ RSpec.describe Results::ResultFilter, type: :service do
 
       it "uses a partial preview match only to enqueue verification without exposing matched terms" do
         allow(Results::DorkParser).to receive(:parse_groups).with(prompt.full_query_text)
-          .and_return([%w[ruby], %w[developer], %w[remote]])
+                                                            .and_return([%w[ruby], %w[developer], %w[remote]])
         preview_only = valid_result.merge(
           "title" => "Generic result",
           "content" => "Developer mention in a search result preview"

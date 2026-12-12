@@ -51,12 +51,12 @@ RSpec.describe QuickSearch::ResultBuilder, type: :service do
 
     it "retains a preview-only match as a neutral pending candidate for page verification" do
       records = described_class.new(prompt: prompt).build([
-        {
-          url: "https://example.com/jobs/2",
-          title: "Unrelated article",
-          content: "Ruby on Rails developer text from a similar jobs widget in the preview"
-        }
-      ])
+                                                            {
+                                                              url: "https://example.com/jobs/2",
+                                                              title: "Unrelated article",
+                                                              content: "Ruby on Rails developer text from a similar jobs widget in the preview"
+                                                            }
+                                                          ])
 
       expect(records.size).to eq(1)
       expect(records.first.relevance_score).to eq(0)
@@ -66,12 +66,12 @@ RSpec.describe QuickSearch::ResultBuilder, type: :service do
 
     it "does not retain a result when title, URL and preview have no query signals" do
       records = described_class.new(prompt: prompt).build([
-        {
-          url: "https://example.com/jobs/3",
-          title: "Unrelated article",
-          content: "A general page about cooking and travel"
-        }
-      ])
+                                                            {
+                                                              url: "https://example.com/jobs/3",
+                                                              title: "Unrelated article",
+                                                              content: "A general page about cooking and travel"
+                                                            }
+                                                          ])
 
       expect(records).to be_empty
     end

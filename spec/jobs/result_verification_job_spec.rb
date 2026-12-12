@@ -42,7 +42,6 @@ RSpec.describe Results::VerificationJob, type: :job do
     allow(SearchCampaigns::LifecycleNotifier).to receive(:broadcast_result_update)
   end
 
-
   describe ".enqueue_after_commit" do
     let(:user) { create(:user) }
 

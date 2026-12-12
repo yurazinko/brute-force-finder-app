@@ -19,7 +19,7 @@
   engine = result.engine.presence || "N/A"
   verification_status = result.verification_status.to_s
   match_label = if verification_status == "pending"
-                  "Title / URL signals:"
+                  "Preview / Metadata signals:"
                 elsif verification_status == "verified"
                   "Page matches:"
                 else

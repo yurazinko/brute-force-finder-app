@@ -82,12 +82,12 @@ RSpec.describe "Search Campaigns", type: :system do
 
     expect do
       SearchCampaigns::ResultHandler.call(prompt, data: [
-        {
-          url: url,
-          title: "Marketing Assistant",
-          content: "Ruby developer roles mentioned in the footer and similar jobs sidebar"
-        }
-      ])
+                                            {
+                                              url: url,
+                                              title: "Marketing Assistant",
+                                              content: "Ruby developer roles mentioned in the footer and similar jobs sidebar"
+                                            }
+                                          ])
     end.to change { search.results.count }.by(1)
 
     candidate = search.results.find_by!(url: url)
@@ -102,7 +102,6 @@ RSpec.describe "Search Campaigns", type: :system do
     # actual page has been fetched and ranked.
     expect(page).not_to have_content("Marketing Assistant")
   end
-
 
   it "pauses and resumes campaign scans through the action buttons" do
     search, = create_system_campaign(user: user, title: "Pause Resume Campaign")
@@ -126,6 +125,10 @@ RSpec.describe "Search Campaigns", type: :system do
       click_button "Complete"
     end
 
+    # The form is submitted through Turbo. Wait for the server-rendered status
+    # badge before reading the record from the test connection; click_button
+    # only dispatches the browser event and does not await the stream response.
+    expect(page).to have_css("#search_#{search.id}_badge", text: /scheduled/i)
     expect(search.reload.status).to eq("completed")
     expect(page).to have_content("Campaign completed.")
   end

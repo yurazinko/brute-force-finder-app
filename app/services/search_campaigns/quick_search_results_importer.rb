@@ -51,18 +51,33 @@ module SearchCampaigns
     end
 
     def build_row(attributes, rank)
-      now = Time.current
+      imported_result_attributes(attributes).merge(
+        import_metadata(attributes, rank),
+        import_timestamps(attributes)
+      )
+    end
 
-      attributes.slice("url", "url_hash", "title", "content", "engine").symbolize_keys.merge(
+    def imported_result_attributes(attributes)
+      attributes.slice("url", "url_hash", "title", "content", "engine").symbolize_keys
+    end
+
+    def import_metadata(attributes, rank)
+      {
         status: normalize_status(attributes["status"]),
         acknowledged: ActiveModel::Type::Boolean.new.cast(attributes["acknowledged"]),
         relevance_score: conservative_score(attributes["relevance_score"], rank.relevance_score),
         matched_keywords: display_matched_keywords(rank.matched_keywords, attributes).uniq,
         verification_status: rank.verification_status,
-        created_at: parse_created_at(attributes["created_at"]),
-        updated_at: now,
         search_id: search.id
-      )
+      }
+    end
+
+    def import_timestamps(attributes)
+      now = Time.current
+      {
+        created_at: parse_created_at(attributes["created_at"]),
+        updated_at: now
+      }
     end
 
     # Keep the original display casing when a matched term appears in the

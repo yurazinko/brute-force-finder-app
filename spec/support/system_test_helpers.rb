@@ -85,8 +85,8 @@ module SystemTestCampaignHelpers
 
   def create_system_result(search:, target:, **attributes)
     result_attributes = system_result_url_attributes(target)
-                         .merge(default_system_result_attributes)
-                         .merge(attributes)
+                        .merge(default_system_result_attributes)
+                        .merge(attributes)
     result_attributes[:content] ||= "Ruby Rails backend developer role"
 
     if attributes.key?(:url) && !attributes.key?(:url_hash) && result_attributes[:url].present?

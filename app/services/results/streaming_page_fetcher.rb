@@ -35,26 +35,40 @@ module Results
 
     def fetch
       @deadline = monotonic_now + TOTAL_DEADLINE_SECONDS
-      html_content, captcha, truncated = Timeout.timeout(TOTAL_DEADLINE_SECONDS, FetchDeadlineExceeded) do
-        stream_page_content(@url)
-      end
-      return Results::PageFetcher::FetchResult.new(text: "", status: :captcha) if captcha
+      html_content, captcha, truncated = fetch_stream
+      return captcha_result if captcha
 
-      extraction = Results::MainContentExtractor.call(html_content, url: @url)
-      status = extraction_status(extraction, truncated)
-
-      Results::PageFetcher::FetchResult.new(
-        text: extraction.text,
-        status: status,
-        extraction_source: extraction.source,
-        truncated: truncated
-      )
+      extracted_page_result(html_content, truncated)
     rescue StandardError => e
-      Rails.logger.warn("[StreamingPageFetcher] Failed to fetch #{@url}: #{e.message}")
-      Results::PageFetcher::FetchResult.new(text: "", status: :error)
+      log_fetch_failure(e)
+      error_result
     end
 
     private
+
+    def fetch_stream
+      Timeout.timeout(TOTAL_DEADLINE_SECONDS, FetchDeadlineExceeded) { stream_page_content(@url) }
+    end
+
+    def captcha_result
+      Results::PageFetcher::FetchResult.new(text: "", status: :captcha)
+    end
+
+    def extracted_page_result(html_content, truncated)
+      extraction = Results::MainContentExtractor.call(html_content, url: @url)
+      Results::PageFetcher::FetchResult.new(
+        text: extraction.text,
+        status: extraction_status(extraction, truncated),
+        extraction_source: extraction.source,
+        truncated: truncated
+      )
+    end
+
+    def log_fetch_failure(error)
+      Rails.logger.warn("[StreamingPageFetcher] Failed to fetch #{@url}: #{error.message}")
+    end
+
+    def error_result = Results::PageFetcher::FetchResult.new(text: "", status: :error)
 
     def extraction_status(extraction, truncated)
       return :extraction_failed if extraction.failed?

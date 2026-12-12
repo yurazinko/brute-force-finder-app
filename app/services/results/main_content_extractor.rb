@@ -41,25 +41,33 @@ module Results
     private
 
     def extract_with_nokodown
-      require "nokodown"
+      extracted = nokodown_result
+      return unless extracted && supported_nokodown_mode?(extracted.mode)
 
-      extracted = Nokodown.extract(
-        @html,
-        url: @url,
-        main_content: true,
-        images: false,
-        links: false,
-        title: false
-      )
-      mode = extracted.mode.to_s.downcase.to_sym
+      build_nokodown_extraction(extracted)
+    rescue LoadError, StandardError => e
+      log_nokodown_failure(e)
+      nil
+    end
+
+    def nokodown_result
+      require "nokodown"
+      Nokodown.extract(@html, url: @url, main_content: true, images: false, links: false, title: false)
+    end
+
+    def supported_nokodown_mode?(mode)
+      %i[article page].include?(mode.to_s.downcase.to_sym)
+    end
+
+    def build_nokodown_extraction(extracted)
       text = normalize_text(extracted.markdown)
       return unless substantial_content?(text)
-      return unless %i[article page].include?(mode)
 
-      Extraction.new(text: text, quality: :primary, mode: mode, source: :nokodown)
-    rescue LoadError, StandardError => e
-      Rails.logger.warn("[MainContentExtractor] Nokodown unavailable for #{@url}: #{e.class}: #{e.message}")
-      nil
+      Extraction.new(text: text, quality: :primary, mode: extracted.mode.to_s.downcase.to_sym, source: :nokodown)
+    end
+
+    def log_nokodown_failure(error)
+      Rails.logger.warn("[MainContentExtractor] Nokodown unavailable for #{@url}: #{error.class}: #{error.message}")
     end
 
     def semantic_fallback

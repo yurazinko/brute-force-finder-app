@@ -102,8 +102,10 @@ RSpec.describe "Results", type: :system do
       click_button "Move to Starred"
     end
 
-    expect(result.reload.status).to eq("interesting")
+    # Wait for the Turbo Stream removal, which is returned only after the
+    # status update has committed, before reading through a separate AR object.
     expect(page).to have_no_css("#result_#{result.id}")
+    expect(result.reload.status).to eq("interesting")
 
     visit search_path(search, status: "interesting")
     expect(page).to have_css("#result_#{result.id}")

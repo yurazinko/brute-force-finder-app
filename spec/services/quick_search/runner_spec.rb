@@ -82,7 +82,7 @@ RSpec.describe QuickSearch::Runner, type: :service do
       allow(QuickSearch::Store).to receive(:append_results) do |_token, results|
         appended_results.concat(results)
       end
-      allow(QuickSearch::Store).to receive(:results) do |_token, user_id:|
+      allow(QuickSearch::Store).to receive(:results) do |_token, user_id: _user_id| # rubocop:disable Lint/UnusedBlockArgument
         appended_results
       end
       allow(QuickSearch::Store).to receive(:begin_verifications!).and_return(

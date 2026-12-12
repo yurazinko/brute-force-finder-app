@@ -5,23 +5,23 @@ require "rails_helper"
 RSpec.describe Results::PreviewCandidateDetector, type: :service do
   it "returns true when any query keyword group has a match in the preview" do
     expect(described_class.call(
-      "A footer widget happens to mention Rails roles",
-      [%w[ruby], %w[rails developer]]
-    )).to be(true)
+             "A footer widget happens to mention Rails roles",
+             [%w[ruby], %w[rails developer]]
+           )).to be(true)
   end
 
   it "matches case-insensitively and supports multi-word query phrases" do
     expect(described_class.call(
-      "Recommended reading: RUBY ON RAILS",
-      [["ruby on rails"]]
-    )).to be(true)
+             "Recommended reading: RUBY ON RAILS",
+             [["ruby on rails"]]
+           )).to be(true)
   end
 
   it "returns false when the preview does not contain any query keyword" do
     expect(described_class.call(
-      "A general article about cooking and travel",
-      [%w[ruby], %w[developer]]
-    )).to be(false)
+             "A general article about cooking and travel",
+             [%w[ruby], %w[developer]]
+           )).to be(false)
   end
 
   it "does not treat a short keyword as a substring inside an unrelated word" do
@@ -40,7 +40,7 @@ RSpec.describe Results::PreviewCandidateDetector, type: :service do
   end
 
   it "does not scan unbounded preview content" do
-    preview = ("x" * described_class::MAX_PREVIEW_CHARACTERS) + " ruby"
+    preview = "#{'x' * described_class::MAX_PREVIEW_CHARACTERS} ruby"
 
     expect(described_class.call(preview, [%w[ruby]])).to be(false)
   end

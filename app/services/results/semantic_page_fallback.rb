@@ -88,7 +88,7 @@ module Results
         # A higher-priority semantic selector that is ambiguous must fail
         # closed; falling through to a broader parent could merge unrelated
         # cards or sections and reintroduce cross-block keyword matches.
-        return unless candidates.one?
+        return nil unless candidates.one?
 
         return candidates.first
       end

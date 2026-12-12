@@ -26,7 +26,7 @@ module Results
 
     FetchResult = Struct.new(:text, :status, :extraction_source, :truncated, keyword_init: true) do
       def captcha_detected? = status == :captcha
-      def error? = status == :error || status == :extraction_failed
+      def error? = %i[error extraction_failed].include?(status)
       def extraction_failed? = status == :extraction_failed
       def degraded? = status == :degraded
       def verified? = status == :verified

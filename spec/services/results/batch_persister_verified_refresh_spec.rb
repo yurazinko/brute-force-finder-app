@@ -73,7 +73,6 @@ RSpec.describe Results::BatchPersister, type: :service do
       )
     end
   end
-
 end
 
 RSpec.describe Results::BatchPersister, type: :service do

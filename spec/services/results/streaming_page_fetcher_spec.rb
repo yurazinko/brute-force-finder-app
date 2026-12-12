@@ -27,9 +27,9 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
       stub_request(:get, target_url).to_return(
         status: 200,
         body: "<html><body><main><article><h1>Senior platform operations role</h1>" \
-             "<p>Build and maintain reliable services for a distributed engineering team.</p>" \
-             "<p>Work with infrastructure monitoring, deployment, incidents and service ownership.</p>" \
-             "</article></main></body></html>"
+              "<p>Build and maintain reliable services for a distributed engineering team.</p>" \
+              "<p>Work with infrastructure monitoring, deployment, incidents and service ownership.</p>" \
+              "</article></main></body></html>"
       )
 
       result = described_class.new(target_url).fetch
@@ -188,9 +188,9 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
           .to_return(
             status: 200,
             body: "<html><body><main><article><h1>Senior platform engineer role</h1>" \
-                 "<p>Maintain infrastructure workflows and improve operational reliability for teams.</p>" \
-                 "<p>Coordinate monitoring, production support, service ownership and documentation.</p>" \
-                 "</article></main></body></html>"
+                  "<p>Maintain infrastructure workflows and improve operational reliability for teams.</p>" \
+                  "<p>Coordinate monitoring, production support, service ownership and documentation.</p>" \
+                  "</article></main></body></html>"
           )
       end
 

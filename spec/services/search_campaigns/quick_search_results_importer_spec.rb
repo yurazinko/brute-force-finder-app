@@ -48,12 +48,12 @@ RSpec.describe SearchCampaigns::QuickSearchResultsImporter, type: :service do
   it "excludes individually quoted stop words from imported matched keywords" do
     search.update!(query_conditions: '"Ruby" "on" "Rails"')
     allow(QuickSearch::Store).to receive(:results).with(token).and_return([
-      records.first.merge(
-        "title" => "Ruby on Rails developer",
-        "content" => "Ruby on Rails role",
-        "relevance_score" => 95
-      )
-    ])
+                                                                            records.first.merge(
+                                                                              "title" => "Ruby on Rails developer",
+                                                                              "content" => "Ruby on Rails role",
+                                                                              "relevance_score" => 95
+                                                                            )
+                                                                          ])
 
     expect(described_class.new(search: search, token: token).call).to eq(1)
 
@@ -65,12 +65,12 @@ RSpec.describe SearchCampaigns::QuickSearchResultsImporter, type: :service do
   it "does not persist standalone stop words from quoted campaign tags as matched keywords" do
     search.update!(query_conditions: '"Ruby" "on" "Rails"')
     allow(QuickSearch::Store).to receive(:results).with(token).and_return([
-      records.first.merge(
-        "title" => "Ruby on Rails developer",
-        "content" => "Ruby on Rails role",
-        "relevance_score" => 95
-      )
-    ])
+                                                                            records.first.merge(
+                                                                              "title" => "Ruby on Rails developer",
+                                                                              "content" => "Ruby on Rails role",
+                                                                              "relevance_score" => 95
+                                                                            )
+                                                                          ])
 
     expect(described_class.new(search: search, token: token).call).to eq(1)
 
@@ -82,12 +82,12 @@ RSpec.describe SearchCampaigns::QuickSearchResultsImporter, type: :service do
   it "preserves matched keyword casing from title and URL without consulting preview content" do
     search.update!(query_conditions: '"Ruby" "on" "Rails"')
     allow(QuickSearch::Store).to receive(:results).with(token).and_return([
-      records.first.merge(
-        "title" => "Ruby on Rails developer",
-        "content" => "rUbY rAiLs in unrelated recommendations",
-        "relevance_score" => 95
-      )
-    ])
+                                                                            records.first.merge(
+                                                                              "title" => "Ruby on Rails developer",
+                                                                              "content" => "rUbY rAiLs in unrelated recommendations",
+                                                                              "relevance_score" => 95
+                                                                            )
+                                                                          ])
 
     expect(described_class.new(search: search, token: token).call).to eq(1)
 
@@ -110,14 +110,14 @@ RSpec.describe SearchCampaigns::QuickSearchResultsImporter, type: :service do
 
   it "imports a preview-only match as a neutral pending page-verification candidate" do
     allow(QuickSearch::Store).to receive(:results).with(token).and_return([
-      records.first.merge(
-        "title" => "Generic search result",
-        "content" => "Ruby appears in an unrelated recommendation widget",
-        "relevance_score" => 95,
-        "matched_keywords" => ["Ruby"],
-        "verification_status" => "verified"
-      )
-    ])
+                                                                            records.first.merge(
+                                                                              "title" => "Generic search result",
+                                                                              "content" => "Ruby appears in an unrelated recommendation widget",
+                                                                              "relevance_score" => 95,
+                                                                              "matched_keywords" => ["Ruby"],
+                                                                              "verification_status" => "verified"
+                                                                            )
+                                                                          ])
 
     expect(described_class.new(search: search, token: token).call).to eq(1)
 

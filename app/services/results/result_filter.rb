@@ -17,9 +17,19 @@ module Results
     end
 
     def valid?
-      return false if @url.blank?
-      return false unless target_matches?
+      return false unless valid_target_url?
+      return true if title_or_url_candidate?
 
+      preview_candidate?
+    end
+
+    private
+
+    def valid_target_url?
+      @url.present? && target_matches?
+    end
+
+    def title_or_url_candidate?
       candidate_rank = RelevanceRanker.call(
         @result,
         title_and_url_text,
@@ -28,12 +38,13 @@ module Results
         **ranker_options
       )
       @rank_result = pending_candidate_rank(candidate_rank)
+      return false unless @rank_result.valid?
 
-      if @rank_result.valid?
-        @candidate_source = :title_or_url
-        return true
-      end
+      @candidate_source = :title_or_url
+      true
+    end
 
+    def preview_candidate?
       return false unless preview_hint?
 
       # Do not copy preview matches into matched_keywords or relevance_score.
@@ -43,8 +54,6 @@ module Results
       @rank_result = preview_candidate_rank
       true
     end
-
-    private
 
     def target_matches?
       return true if @target&.domain.blank?

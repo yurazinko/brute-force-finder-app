@@ -7,7 +7,8 @@ module Results
     sidekiq_retry_in { |count, _| [30.seconds, 2.minutes, 10.minutes][count] || 30.minutes }
 
     def self.enqueue_after_commit(result_ids, user_id)
-      ids = Array(result_ids).filter_map(&:presence).uniq
+      ids = Array(result_ids).filter_map(&:presence)
+      ids.uniq!
       return if ids.empty? || user_id.blank?
 
       ActiveRecord.after_all_transactions_commit do
@@ -60,22 +61,30 @@ module Results
     end
 
     def apply_successful_verification(result, fetch_res, keyword_groups)
-      rank_result = Results::RelevanceRanker.call(
+      rank_result = rank_page_content(result, fetch_res, keyword_groups)
+      if rank_result.verification_status == "verified"
+        persist_verified_rank(result, rank_result)
+      else
+        apply_unverified_page_result(result, fetch_res, keyword_groups, rank_result: rank_result)
+      end
+    end
+
+    def rank_page_content(result, fetch_res, keyword_groups)
+      Results::RelevanceRanker.call(
         result,
         fetch_res.text,
         keyword_groups,
         result.url,
         strict_mode: result.search.strict_mode?
       )
-      if rank_result.verification_status == "verified"
-        result.update!(
-          matched_keywords: Array(rank_result.matched_keywords).uniq,
-          relevance_score: rank_result.relevance_score,
-          verification_status: "verified"
-        )
-      else
-        apply_unverified_page_result(result, fetch_res, keyword_groups, rank_result: rank_result)
-      end
+    end
+
+    def persist_verified_rank(result, rank_result)
+      result.update!(
+        matched_keywords: Array(rank_result.matched_keywords).uniq,
+        relevance_score: rank_result.relevance_score,
+        verification_status: "verified"
+      )
     end
 
     def apply_unverified_page_result(result, fetch_res, keyword_groups, rank_result: nil)
@@ -90,7 +99,6 @@ module Results
     end
 
     def apply_failed_verification(result, fetch_res, keyword_groups)
-      captcha_detected = fetch_res.captcha_detected?
       strict_mode = result.search.strict_mode?
       attributes = Results::UnverifiedPageScorer.call(
         result,
@@ -98,20 +106,25 @@ module Results
         keyword_groups: keyword_groups,
         strict_mode: strict_mode
       )
-      attributes[:verification_status] = captcha_detected ? "unverified_captcha" : "unverified_error"
+      attributes[:verification_status] = failed_verification_status(fetch_res)
+      apply_captcha_score_floor(attributes, result, keyword_groups, strict_mode) if fetch_res.captcha_detected?
+      result.update!(attributes)
+    end
 
-      if captcha_detected && Results::RelevanceRanker.captcha_candidate?(
+    def failed_verification_status(fetch_res)
+      fetch_res.captcha_detected? ? "unverified_captcha" : "unverified_error"
+    end
+
+    def apply_captcha_score_floor(attributes, result, keyword_groups, strict_mode)
+      return unless Results::RelevanceRanker.captcha_candidate?(
         result.matched_keywords,
         keyword_groups,
         strict_mode: strict_mode
       )
-        attributes[:relevance_score] = [
-          attributes[:relevance_score].to_i,
-          Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR
-        ].max
-      end
 
-      result.update!(attributes)
+      score = attributes[:relevance_score].to_i
+      floor = Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR
+      attributes[:relevance_score] = [score, floor].max
     end
   end
 end
