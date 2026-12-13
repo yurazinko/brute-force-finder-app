@@ -190,8 +190,8 @@ RSpec.describe Results::DataTransformer, type: :model do
 
       let(:raw_results) do
         [
-          { "url" => "https://example.com/p?q=1", "title" => "No Query Target Config", "content" => "Ruby listing" },
-          { "url" => "https://query.com/p?q=2", "title" => "Keep Query Target Config", "content" => "Ruby listing" }
+          { "url" => "https://example.com/p?q=1", "title" => "Ruby No Query Target Config", "content" => "Unrelated preview" },
+          { "url" => "https://query.com/p?q=2", "title" => "Ruby Keep Query Target Config", "content" => "Unrelated preview" }
         ]
       end
 
@@ -206,8 +206,8 @@ RSpec.describe Results::DataTransformer, type: :model do
       let(:target) { create(:target, domain: "indeed.com", allow_query_strings: true, category: category) }
       let(:raw_results) do
         [
-          { "url" => "https://pl.indeed.com/viewjob?jk=c632099926f119ae", "title" => "Job PL", "content" => "Ruby developer role" },
-          { "url" => "https://ca.indeed.com/viewjob?jk=a111222333b4455c", "title" => "Job CA", "content" => "Ruby developer role" }
+          { "url" => "https://pl.indeed.com/viewjob?jk=c632099926f119ae", "title" => "Ruby Job PL", "content" => "Unrelated preview text" },
+          { "url" => "https://ca.indeed.com/viewjob?jk=a111222333b4455c", "title" => "Ruby Job CA", "content" => "Unrelated preview text" }
         ]
       end
 
@@ -248,8 +248,52 @@ RSpec.describe Results::DataTransformer, type: :model do
           expect(partial[:relevance_score]).to eq(0)
           expect(partial[:verification_status]).to eq("pending")
           expect(full[:relevance_score]).to eq(100)
-          expect(full[:verification_status]).to eq("verified")
+          expect(full[:verification_status]).to eq("pending")
         end
+      end
+
+      it "retains a preview-only match as a neutral pending candidate for page verification" do
+        preview_only_result = {
+          "url" => "https://example.com/preview-only",
+          "title" => "Search result title",
+          "content" => "Ruby developer appears in a noisy search-engine preview"
+        }
+
+        records = described_class.process(search, [preview_only_result], prompt)
+        expect(records.size).to eq(1)
+        record = records.first
+
+        expect(record).to include(
+          content: preview_only_result.fetch("content"),
+          relevance_score: 0,
+          matched_keywords: [],
+          verification_status: "pending"
+        )
+      end
+
+      it "still rejects a result when neither title, URL nor preview has a query signal" do
+        unrelated_result = {
+          "url" => "https://example.com/unrelated",
+          "title" => "General information page",
+          "content" => "A page about cooking, travel and home improvement"
+        }
+
+        expect(described_class.process(search, [unrelated_result], prompt)).to be_empty
+      end
+
+      it "keeps the search preview for display but never uses it to add relevance signals" do
+        result_with_title_signal = {
+          "url" => "https://example.com/title-match",
+          "title" => "Ruby opportunity",
+          "content" => "Developer appears only in a recommendation widget in the preview"
+        }
+
+        record = described_class.process(search, [result_with_title_signal], prompt).first
+
+        expect(record[:content]).to eq(result_with_title_signal.fetch("content"))
+        expect(record[:matched_keywords]).to contain_exactly("ruby")
+        expect(record[:relevance_score]).to eq(0)
+        expect(record[:verification_status]).to eq("pending")
       end
 
       context "Scenario B: Strict Mode" do
@@ -270,7 +314,7 @@ RSpec.describe Results::DataTransformer, type: :model do
           expect(partial[:relevance_score]).to eq(50)
           expect(partial[:verification_status]).to eq("pending")
           expect(full[:relevance_score]).to eq(100)
-          expect(full[:verification_status]).to eq("verified")
+          expect(full[:verification_status]).to eq("pending")
         end
       end
     end

@@ -1,5 +1,6 @@
 <%
   quick_search = local_assigns[:quick_search] == true
+  search = local_assigns[:search] || @search
   quick_search_token = local_assigns[:quick_search_token].presence || @quick_search_token
   current_tab = quick_search ? "unread" : (params[:current_tab].presence || params[:status].presence || "unread")
   is_on_inbox_tab = [nil, "unread"].include?(current_tab)
@@ -16,6 +17,14 @@
                     end
 
   engine = result.engine.presence || "N/A"
+  verification_status = result.verification_status.to_s
+  match_label = if verification_status == "pending"
+                  "Preview / Metadata signals:"
+                elsif verification_status == "verified"
+                  "Page matches:"
+                else
+                  "Recovered page signals:"
+                end
 
   score = result.relevance_score.to_i
   score_badge_class = case
@@ -34,7 +43,7 @@
      <% if quick_search %>
        data-quick-result="true"
        data-relevance-score="<%= score %>"
-       data-verification-status="<%= result.verification_status %>"
+       data-verification-status="<%= verification_status %>"
        data-matched-count="<%= keywords.size %>"
      <% else %>
        data-result-card-id="<%= result.id %>"
@@ -44,7 +53,7 @@
 
   <div class="flex items-start justify-between gap-3">
     <div class="flex flex-col gap-1 min-w-0 flex-1">
-      <% if !quick_search && @search.blank? %>
+      <% if !quick_search && search.blank? %>
         <% parent_search =  result.search %>
         <div class="flex items-center gap-1.5">
           <%= link_to search_path(parent_search),
@@ -69,7 +78,13 @@
     </div>
 
     <!-- Relevance Score -->
-    <div class="shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono font-medium border <%= score_badge_class %>" title="Percentage of matched keyword groups; missing the first group is penalized">
+    <% score_title = if verification_status == "pending"
+                       "Provisional candidate score based only on title and URL; full-page verification is pending"
+                     else
+                       "Score based on extracted main-page content; missing the first group is penalized"
+                     end %>
+    <div class="shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono font-medium border <%= score_badge_class %>"
+         title="<%= score_title %>">
       <span>🎯</span>
       <span><%= score %></span>
     </div>
@@ -92,15 +107,17 @@
       <% end %>
     </div>
 
-  <div class="bg-breeze-view p-3 sm:p-3.5 rounded-lg border border-breeze-border/60 shadow-inner h-20 sm:h-24 overflow-hidden">
-    <p class="text-xs sm:text-sm text-breeze-text font-sans break-words line-clamp-3 leading-relaxed">
+  <div class="bg-breeze-view p-3 sm:p-3.5 rounded-lg border border-breeze-border/60 shadow-inner h-20 sm:h-24 overflow-hidden"
+       title="Search-engine preview only. Full-page verification uses the extracted main content, not this preview.">
+    <div class="text-[9px] uppercase tracking-wider text-breeze-muted/70 font-semibold mb-1">Search-engine preview</div>
+    <p class="text-xs sm:text-sm text-breeze-text font-sans break-words line-clamp-2 leading-relaxed">
       <%= result.content.presence || "* No preview content available *" %>
     </p>
   </div>
 
   <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
     <div class="flex flex-wrap items-center gap-1.5">
-      <span class="text-[11px] text-breeze-muted font-semibold uppercase tracking-wider">Matches:</span>
+      <span class="text-[11px] text-breeze-muted font-semibold uppercase tracking-wider"><%= match_label %></span>
       <% if keywords.any? %>
         <% keywords.each do |kw| %>
           <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-blue-500/10 text-blue-300 border border-blue-500/20">
@@ -112,15 +129,13 @@
       <% end %>
     </div>
 
-    <% status = result.verification_status.to_s %>
-
-    <% if status == "pending" %>
+    <% if verification_status == "pending" %>
       <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20 shadow-2xs" title="Awaiting full page verification">
         ⏳ Pending verification
       </span>
-    <% elsif status.start_with?("unverified") %>
+    <% elsif verification_status.start_with?("unverified") %>
       <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20 shadow-2xs" title="Full page fetching failed or required captcha verification">
-        ⚠️ <%= status == "unverified_captcha" ? "CAPTCHA — not verified" : "Unverified: #{status.split('_').last}" %>
+        ⚠️ <%= verification_status == "unverified_captcha" ? "CAPTCHA — not verified" : "Unverified: #{verification_status.split('_').last}" %>
       </span>
     <% end %>
   </div>
@@ -139,7 +154,7 @@
                       q: params[:q],
                       sort: params[:sort],
                       search_ids: params[:search_ids],
-                      search_id: @search&.id),
+                      search_id: search&.id),
                       method: :patch,
                       form: { data: { action: "submit->result-card#appendVisibleIds" } },
                       data: { turbo_stream: true },
@@ -159,7 +174,7 @@
                       show_acknowledged: params[:show_acknowledged],
                       show_less_relevant: params[:show_less_relevant],
                       search_ids: params[:search_ids],
-                      search_id: @search&.id),
+                      search_id: search&.id),
                       method: :patch,
                       form: { data: { action: "submit->result-card#appendVisibleIds" } },
                       data: { turbo_stream: true },
@@ -179,7 +194,7 @@
                       show_acknowledged: params[:show_acknowledged],
                       show_less_relevant: params[:show_less_relevant],
                       search_ids: params[:search_ids],
-                      search_id: @search&.id),
+                      search_id: search&.id),
                       method: :patch,
                       form: { data: { action: "submit->result-card#appendVisibleIds" } },
                       data: { turbo_stream: true },

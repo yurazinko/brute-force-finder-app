@@ -18,14 +18,22 @@ RSpec.describe Results::ResultFilter, type: :service do
     }
   end
 
-  let(:rank_result) { instance_double(Results::RelevanceRanker::RankResult, valid?: true) }
+  let(:rank_result) do
+    instance_double(
+      Results::RelevanceRanker::RankResult,
+      relevance_score: 100,
+      matched_keywords: %w[ruby developer],
+      verification_status: "verified",
+      valid?: true
+    )
+  end
 
   subject { described_class.new(valid_result, prompt, search) }
 
   describe "constructor compatibility" do
     it "accepts the legacy two-argument call and derives Search from a real prompt when available" do
       real_prompt = create(:prompt, search: search, target: target, full_query_text: "site:example.com ruby")
-      ruby_result = valid_result.merge("content" => "Ruby software engineer")
+      ruby_result = valid_result.merge("title" => "Ruby software engineer", "content" => "Unrelated preview text")
       filter = described_class.new(ruby_result, real_prompt)
 
       expect(filter).to be_a(described_class)
@@ -57,19 +65,97 @@ RSpec.describe Results::ResultFilter, type: :service do
         allow(Results::DorkParser).to receive(:parse_groups).with(prompt.full_query_text).and_return([%w[ruby]])
       end
 
-      it "delegates to RelevanceRanker and returns its validity status" do
-        expected_snippet = "https://example.com/jobs/dev?jk=c632099926f119ae&src=search Senior Developer We are looking for an experienced software engineer."
+      it "uses only title and URL signals to retain a pending candidate for full-page verification" do
+        expected_candidate_text = "Senior Developer https://example.com/jobs/dev?jk=c632099926f119ae&src=search"
 
         expect(Results::RelevanceRanker).to receive(:call)
-          .with(valid_result, expected_snippet, [%w[ruby]], valid_result["url"], strict_mode: false)
+          .with(valid_result, expected_candidate_text, [%w[ruby]], valid_result["url"], strict_mode: false)
           .and_return(rank_result)
 
         expect(subject.valid?).to be true
-        expect(subject.rank_result).to eq(rank_result)
+        expect(subject.rank_result).to have_attributes(
+          relevance_score: 100,
+          matched_keywords: %w[ruby developer],
+          verification_status: "pending",
+          valid?: true
+        )
+      end
+
+      it "uses preview matches only as a hint to queue real page verification" do
+        preview_only = valid_result.merge(
+          "title" => "Generic search result",
+          "content" => "Ruby developer text copied from an unrelated footer and sidebar"
+        )
+        filter = described_class.new(preview_only, prompt, search)
+
+        expect(Results::RelevanceRanker).to receive(:call).with(
+          preview_only,
+          "Generic search result #{preview_only.fetch('url')}",
+          [%w[ruby]],
+          preview_only.fetch("url"),
+          strict_mode: false
+        ).and_call_original
+
+        expect(filter.valid?).to be(true)
+        expect(filter.candidate_source).to eq(:preview)
+        expect(filter.rank_result).to have_attributes(
+          relevance_score: 0,
+          matched_keywords: [],
+          verification_status: "pending",
+          valid?: true
+        )
+      end
+
+      it "does not retain a candidate when the preview does not contain any query keyword" do
+        unrelated_preview = valid_result.merge(
+          "title" => "Generic search result",
+          "content" => "A general article about cooking and travel"
+        )
+        filter = described_class.new(unrelated_preview, prompt, search)
+
+        expect(filter.valid?).to be(false)
+        expect(filter.candidate_source).to be_nil
+        expect(filter.rank_result.matched_keywords).to be_empty
+      end
+
+      it "uses a partial preview match only to enqueue verification without exposing matched terms" do
+        allow(Results::DorkParser).to receive(:parse_groups).with(prompt.full_query_text)
+                                                            .and_return([%w[ruby], %w[developer], %w[remote]])
+        preview_only = valid_result.merge(
+          "title" => "Generic result",
+          "content" => "Developer mention in a search result preview"
+        )
+        filter = described_class.new(preview_only, prompt, search)
+
+        expect(filter.valid?).to be(true)
+        expect(filter.candidate_source).to eq(:preview)
+        expect(filter.rank_result.matched_keywords).to be_empty
+        expect(filter.rank_result.relevance_score).to eq(0)
+        expect(filter.rank_result.verification_status).to eq("pending")
+      end
+
+      it "uses title and URL signals only and keeps candidates pending until page verification" do
+        title_and_url_match = valid_result.merge(
+          "title" => "Ruby developer",
+          "content" => "Completely unrelated search-engine preview"
+        )
+        filter = described_class.new(title_and_url_match, prompt, search)
+
+        expect(filter.valid?).to be(true)
+        expect(filter.rank_result.matched_keywords).to contain_exactly("ruby")
+        expect(filter.rank_result.verification_status).to eq("pending")
       end
 
       context "when RelevanceRanker considers result invalid" do
-        let(:rank_result) { instance_double(Results::RelevanceRanker::RankResult, valid?: false) }
+        let(:rank_result) do
+          instance_double(
+            Results::RelevanceRanker::RankResult,
+            relevance_score: 0,
+            matched_keywords: [],
+            verification_status: "pending",
+            valid?: false
+          )
+        end
 
         it "returns false" do
           allow(Results::RelevanceRanker).to receive(:call).and_return(rank_result)

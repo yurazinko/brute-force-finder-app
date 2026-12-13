@@ -84,11 +84,16 @@ module SystemTestCampaignHelpers
   end
 
   def create_system_result(search:, target:, **attributes)
-    result_attributes = default_system_result_attributes.merge(attributes)
+    result_attributes = system_result_url_attributes(target)
+                        .merge(default_system_result_attributes)
+                        .merge(attributes)
     result_attributes[:content] ||= "Ruby Rails backend developer role"
-    Result.create!(result_attributes.merge(
-                     { search: search, target: target }.merge(system_result_url_attributes(target))
-                   ))
+
+    if attributes.key?(:url) && !attributes.key?(:url_hash) && result_attributes[:url].present?
+      result_attributes[:url_hash] = Digest::SHA256.hexdigest(result_attributes[:url])
+    end
+
+    Result.create!(result_attributes.merge(search: search, target: target))
   end
 
   private

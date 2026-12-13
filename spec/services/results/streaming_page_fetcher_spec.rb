@@ -10,7 +10,7 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
     it "instantiates StreamingPageFetcher and calls #fetch" do
       fetcher = instance_double(described_class)
       expect(described_class).to receive(:new)
-        .with(target_url, keyword_groups: keyword_groups)
+        .with(target_url)
         .and_return(fetcher)
       expect(fetcher).to receive(:fetch)
 
@@ -24,41 +24,64 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
       expect(Resolv).not_to receive(:getaddresses)
       expect(HTTParty).not_to receive(:get)
 
-      stub_request(:get, target_url).to_return(status: 200, body: "<html><body>Ruby Remote jobs</body></html>")
+      stub_request(:get, target_url).to_return(
+        status: 200,
+        body: "<html><body><main><article><h1>Senior platform operations role</h1>" \
+              "<p>Build and maintain reliable services for a distributed engineering team.</p>" \
+              "<p>Work with infrastructure monitoring, deployment, incidents and service ownership.</p>" \
+              "</article></main></body></html>"
+      )
 
-      result = described_class.new(target_url, keyword_groups: keyword_groups).fetch
-      expect(result).to be_verified
+      result = described_class.new(target_url).fetch
+      expect(%i[verified degraded]).to include(result.status)
     end
   end
 
   describe "#fetch" do
-    subject(:fetch) { described_class.new(target_url, keyword_groups: keyword_groups).fetch }
+    subject(:fetch) { described_class.new(target_url).fetch }
 
     before do
       allow(Resolv).to receive(:getaddresses).with("example.com").and_return(["93.184.216.34"])
     end
 
-    context "when stream contains all keyword groups early" do
-      let(:first_chunk) { "<html><body><h1>Senior Ruby Developer</h1><p>Position: Remote / Fulltime</p>" }
-      let(:second_chunk) { "<div>#{'A' * 50_000}</div></body></html>" }
-
-      before do
-        stub_request(:get, target_url)
-          .to_return(body: first_chunk + second_chunk)
+    context "when matching keywords appear in a similar-jobs block before the main content" do
+      let(:sidebar_chunk) do
+        "<html><body><aside class='similar-jobs'><h2>Similar jobs</h2>" \
+          "Ruby Rails remote backend developer vacancy full time. #{'Unrelated listing text ' * 1_000}</aside>"
+      end
+      let(:main_chunk) do
+        "<main><article><h1>Infrastructure operations specialist</h1>" \
+          "<p>Maintain monitoring and deployment workflows for a distributed engineering organization.</p>" \
+          "<p>Improve incident response, service ownership, reliability and operational documentation.</p>" \
+          "</article></main></body></html>"
       end
 
-      it "triggers early exit after processing the first matching chunk" do
+      before do
+        allow(Results::TorHttpClient).to receive(:get) do |_uri, **_options, &block|
+          block.call(sidebar_chunk)
+          block.call(main_chunk)
+          nil
+        end
+      end
+
+      it "reads the rest of the bounded page and excludes the unrelated sidebar from verification text" do
         result = fetch
 
-        expect(result).to be_verified
-        expect(result.text).to include("ruby", "remote")
+        expect(%i[verified degraded]).to include(result.status)
+        expect(result.text).to include("infrastructure operations specialist")
+        ["ruby", "rails", "remote", "similar jobs"].each do |phrase|
+          expect(result.text).not_to include(phrase)
+        end
       end
     end
 
     context "when ignored tags are present in stream" do
       let(:html_stream) do
         "<html><head><script>var keyword = 'ruby';</script><style>.remote { color: red; }</style></head>" \
-          "<body><p>We need a Rails engineer with Fulltime commitment.</p></body></html>"
+          "<body><main><article><h1>Platform engineering opportunity</h1>" \
+          "<p>We need an experienced Rails engineer with Fulltime commitment across a distributed team.</p>" \
+          "<p>Own deployment processes, production reliability, monitoring and technical documentation.</p>" \
+          "</article></main></body></html>"
       end
 
       before do
@@ -68,8 +91,10 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
       it "ignores text inside script, style, and nav tags" do
         result = fetch
 
-        expect(result).to be_verified
-        expect(result.text).not_to include("var keyword", "color: red")
+        expect(%i[verified degraded]).to include(result.status)
+        ["var keyword", "color: red", "ruby", "remote"].each do |phrase|
+          expect(result.text).not_to include(phrase)
+        end
         expect(result.text).to include("rails engineer with fulltime commitment")
       end
     end
@@ -160,28 +185,40 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
       before do
         stub_request(:get, target_url).to_return(status: 302, headers: { "Location" => redirect_url })
         stub_request(:get, redirect_url)
-          .to_return(status: 200, body: "<html><body>Ruby Remote jobs</body></html>")
+          .to_return(
+            status: 200,
+            body: "<html><body><main><article><h1>Senior platform engineer role</h1>" \
+                  "<p>Maintain infrastructure workflows and improve operational reliability for teams.</p>" \
+                  "<p>Coordinate monitoring, production support, service ownership and documentation.</p>" \
+                  "</article></main></body></html>"
+          )
       end
 
       it "follows the redirect and extracts the final page" do
         result = fetch
 
-        expect(result).to be_verified
-        expect(result.text).to include("ruby remote jobs")
+        expect(%i[verified degraded]).to include(result.status)
+        expect(result.text).to include("infrastructure workflows")
       end
     end
 
     context "when response exceeds MAX_BYTES limit" do
-      let(:huge_chunk) { "<html><body>#{'a' * (described_class::MAX_BYTES + 500)}</body></html>" }
+      let(:huge_chunk) do
+        "<html><body><main><article><h1>Infrastructure engineer opportunity</h1>" \
+          "<p>Maintain production monitoring, deployments and incident response for a distributed team.</p>" \
+          "<p>#{'operational reliability documentation engineering ownership ' * 40_000}</p>" \
+          "</article></main></body></html>"
+      end
 
       before do
         stub_request(:get, target_url).to_return(body: huge_chunk)
       end
 
-      it "aborts stream safely and keeps the buffered response within the size limit" do
+      it "marks a byte-limited page as degraded and keeps the buffered response within the size limit" do
         result = fetch
 
-        expect(result).to be_verified
+        expect(result.status).to eq(:degraded)
+        expect(result.truncated).to be(true)
         expect(result.text.bytesize).to be <= described_class::MAX_BYTES
       end
     end

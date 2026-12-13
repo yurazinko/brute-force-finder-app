@@ -134,7 +134,7 @@ module SearchCampaigns
 
     def broadcast_live_status(message)
       Turbo::StreamsChannel.broadcast_render_to(
-        @search, :results, template: "searches/update_status", assigns: { message: message }
+        @search, :results, template: "searches/update_status", locals: { message: message }
       )
     rescue StandardError => e
       Rails.logger.error("[SearchCampaigns::Activator] Live status broadcast failed: #{e.message}")

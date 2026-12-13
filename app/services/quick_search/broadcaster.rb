@@ -8,7 +8,7 @@ module QuickSearch
           token,
           :results,
           template: "quick_searches/update_status",
-          assigns: { quick_search: quick_search, token: token }
+          locals: { quick_search: quick_search, token: token }
         )
       rescue StandardError => e
         Rails.logger.error("[QuickSearch::Broadcaster] Status broadcast failed: #{e.message}")

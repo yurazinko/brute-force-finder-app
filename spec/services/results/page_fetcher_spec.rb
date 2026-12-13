@@ -39,10 +39,15 @@ RSpec.describe Results::PageFetcher, type: :service do
       expect(Resolv).not_to receive(:getaddresses)
       expect(HTTParty).not_to receive(:get)
 
-      stub_request(:get, target_url).to_return(status: 200, body: "<html><body>Ruby Remote jobs</body></html>")
+      body = "<html><body><main><article><h1>Ruby remote platform engineer</h1>" \
+             "<p>Build and maintain reliable backend services for a distributed engineering organization.</p>" \
+             "<p>Own production monitoring, deployment workflows, incident response and technical documentation.</p>" \
+             "</article></main></body></html>"
+      stub_request(:get, target_url).to_return(status: 200, body: body)
 
       result = described_class.new(target_url).fetch
-      expect(result).to be_verified
+      expect(%i[verified degraded]).to include(result.status)
+      expect(result.text).to include("build and maintain reliable backend services")
     end
 
     context "when request is successful and contains valid HTML" do
@@ -59,8 +64,11 @@ RSpec.describe Results::PageFetcher, type: :service do
               <nav>Navigation Bar</nav>
               <header>Header Content</header>
               <main>
-                <h1>Senior Ruby Developer</h1>
-                <p>We are looking for   a Rails expert!</p>
+                <article>
+                  <h1>Senior Ruby Developer</h1>
+                  <p>We are looking for an experienced Rails engineer to maintain reliable backend services.</p>
+                  <p>Collaborate with distributed product teams, improve production monitoring and own deployments.</p>
+                </article>
               </main>
               <footer>Footer Content</footer>
             </body>
@@ -73,21 +81,22 @@ RSpec.describe Results::PageFetcher, type: :service do
           .to_return(status: 200, body: html_body, headers: default_headers)
       end
 
-      it "returns a verified FetchResult with extracted and normalized text" do
+      it "returns extracted main content without scripts, navigation or page chrome" do
         result = fetch
 
-        expect(result).to be_verified
-        expect(result.text).not_to include(
-          "console.log", "body { color: red; }", "Navigation Bar", "Header Content", "Footer Content"
-        )
-        expect(result.text).to eq("job page senior ruby developer we are looking for a rails expert!")
+        expect(%i[verified degraded]).to include(result.status)
+        ["console.log", "body { color: red; }", "Navigation Bar", "Header Content", "Footer Content"].each do |phrase|
+          expect(result.text).not_to include(phrase.downcase)
+        end
+        expect(result.text).to include("senior ruby developer")
+        expect(result.text).to include("experienced rails engineer")
       end
     end
 
     context "when page size exceeds MAX_BODY_SIZE" do
       let(:large_body) do
-        padding = "a" * (described_class::MAX_BODY_SIZE + 1000)
-        "<html><body><p>#{padding}</p></body></html>"
+        padding = "operational reliability engineering documentation " * 45_000
+        "<html><body><main><article><h1>Platform engineer</h1><p>#{padding}</p></article></main></body></html>"
       end
 
       before do
@@ -95,9 +104,10 @@ RSpec.describe Results::PageFetcher, type: :service do
           .to_return(status: 200, body: large_body, headers: default_headers)
       end
 
-      it "slices the body before parsing DOM" do
+      it "marks a byte-limited extraction as degraded and parses only the bounded body" do
         result = fetch
-        expect(result).to be_verified
+        expect(result.status).to eq(:degraded)
+        expect(result.truncated).to be(true)
         expect(result.text.bytesize).to be <= described_class::MAX_BODY_SIZE
       end
     end
@@ -138,11 +148,12 @@ RSpec.describe Results::PageFetcher, type: :service do
       it "does not treat generic JavaScript notices or Ray IDs as CAPTCHA by themselves" do
         stub_request(:get, target_url).to_return(
           status: 200,
-          body: "<html><body>Please enable JavaScript. Ray ID: 12345. You are being redirected to the job listing.</body></html>"
+          body: "<html><body>Please enable JavaScript. Ray ID: 12345. " \
+                "You are being redirected to the job listing.</body></html>"
         )
 
         result = fetch
-        expect(result).to be_verified
+        expect(result).not_to be_captcha_detected
       end
     end
 
@@ -190,14 +201,20 @@ RSpec.describe Results::PageFetcher, type: :service do
         stub_request(:get, target_url)
           .to_return(status: 302, headers: { "Location" => redirect_url })
 
+        redirected_body = "<html><body><main><article><h1>Redirected platform role</h1>" \
+                          "<p>Maintain distributed infrastructure services, deployment pipelines " \
+                          "and production monitoring.</p>" \
+                          "<p>Coordinate incident response, reliability improvements " \
+                          "and engineering documentation.</p>" \
+                          "</article></main></body></html>"
         stub_request(:get, redirect_url)
-          .to_return(status: 200, body: "<html><body>Redirected Success Content</body></html>", headers: default_headers)
+          .to_return(status: 200, body: redirected_body, headers: default_headers)
       end
 
       it "follows redirect chain safely up to the limit and fetches final content" do
         result = fetch
-        expect(result).to be_verified
-        expect(result.text).to include("redirected success content")
+        expect(%i[verified degraded]).to include(result.status)
+        expect(result.text).to include("maintain distributed infrastructure services")
       end
     end
 

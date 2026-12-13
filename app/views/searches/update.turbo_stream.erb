@@ -1,6 +1,6 @@
-<%= turbo_stream.update "search_lifecycle_status", partial: "searches/status_content", locals: { search: @search } %>
-
 <%= turbo_stream.replace "#{dom_id(@search)}_badge", partial: "searches/status_badge", locals: { search: @search } %>
+
+<%= turbo_stream.update "search_lifecycle_indicator", partial: "searches/status_indicator", locals: { search: @search } %>
 
 <%= turbo_stream.replace "#{dom_id(@search)}_action_buttons", partial: "searches/action_buttons", locals: { search: @search } %>
 

@@ -75,9 +75,17 @@ module Results
         return
       end
 
-      return if !quoted && STOP_WORDS.include?(token.downcase)
+      # The visual Dork Builder quotes every individual tag. A quoted one-word
+      # stop word (for example "on" in "Ruby on Rails") is still not a useful
+      # standalone keyword. Multi-word quoted phrases remain intact.
+      return if stop_word_token?(token)
 
       append_term(token, next_token, state)
+    end
+
+    def stop_word_token?(token)
+      normalized = token.to_s.strip.downcase
+      !normalized.match?(/\s/) && STOP_WORDS.include?(normalized)
     end
 
     def append_term(token, next_token, state)
