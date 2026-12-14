@@ -18,17 +18,37 @@ module QuickSearch
       quick_search = Store.fetch(@token, user_id: @user_id)
       return unless quick_search
 
-      query = quick_search.fetch("query")
-      builder = build_result_builder(query)
-
-      update_status(status: "processing", message: "Starting search engines…", active_engine: nil)
-      summary = collect_results(QueryFormatter.call(query), builder)
-      finish_or_schedule_verification(builder.count, summary)
+      process_search(quick_search)
     rescue StandardError => e
       handle_failure(e)
     end
 
     private
+
+    def process_search(quick_search)
+      query = quick_search.fetch("query")
+      builder = build_result_builder(query)
+      update_status(status: "processing", message: "Starting search engines…", active_engine: nil)
+
+      raw_results, summary = collect_and_publish(query)
+      ranked_results = QuickSearch::ResultSorter.call(builder.build(raw_results))
+      selected_results = ranked_results.first(QuickSearch::ResultBuilder::MAX_RESULTS)
+      persist_results(selected_results)
+      finish_or_schedule_verification(selected_results.size, summary)
+    end
+
+    def collect_and_publish(query)
+      raw_results = []
+      summary = collect_results(QueryFormatter.call(query)) do |batch, collector_name|
+        raw_results.concat(Array(batch))
+        engine = engine_label(collector_name)
+        update_status(
+          active_engine: engine,
+          message: "#{engine} returned #{Array(batch).size} raw results; ranking after all engines finish…"
+        )
+      end
+      [raw_results, summary]
+    end
 
     def build_result_builder(query)
       engine_query = QueryFormatter.call(query)
@@ -39,14 +59,13 @@ module QuickSearch
       ResultBuilder.new(prompt: prompt)
     end
 
-    def collect_results(engine_query, builder)
+    def collect_results(engine_query, &)
       SearchEngines::ResultsCollector.call(
         engine_query,
         { disabled_engines: [:yacy] },
-        on_engine_start: ->(collector_class) { engine_started(collector_class) }
-      ) do |raw_results, collector_name|
-        process_batch(raw_results, collector_name, builder)
-      end
+        on_engine_start: ->(collector_class) { engine_started(collector_class) },
+        &
+      )
     end
 
     def handle_failure(error)
@@ -70,18 +89,13 @@ module QuickSearch
       )
     end
 
-    def process_batch(raw_results, collector_name, builder)
-      batch_results = builder.build(raw_results)
-      return if batch_results.empty?
+    def persist_results(results)
+      results.each_slice(50) do |batch|
+        Store.append_results(@token, batch.map { |result| serializable_attributes(result) })
+        batch.each { |result| Broadcaster.result(@token, result) }
+      end
 
-      Store.append_results(@token, batch_results.map { |result| serializable_attributes(result) })
-      batch_results.each { |result| Broadcaster.result(@token, result) }
-
-      update_status(
-        active_engine: engine_label(collector_name),
-        results_count: builder.count,
-        message: "#{engine_label(collector_name)} returned #{batch_results.size} relevant results."
-      )
+      update_status(results_count: results.size) unless results.empty?
     end
 
     def engine_started(collector_class)
@@ -104,7 +118,7 @@ module QuickSearch
         Broadcaster.status(@token, state) if state
         enqueue_verification_jobs(pending_results)
       else
-        finish_search(result_count, summary)
+        update_status(QuickSearch::CompletionStatus.call(result_count, summary))
       end
     end
 
@@ -126,29 +140,6 @@ module QuickSearch
       Broadcaster.replace_result(@token, build_result(updated)) if updated
       state = Store.complete_verification!(@token, url_hash: url_hash)
       Broadcaster.status(@token, state) if state
-    end
-
-    def finish_search(result_count, summary)
-      update_status(
-        status: final_status(result_count, summary),
-        engines_finished: true,
-        active_engine: nil,
-        results_count: result_count,
-        failed_engines: Array(summary[:failed_engines]).uniq,
-        error: summary[:error],
-        message: completion_message(result_count, summary),
-        completed_at: Time.current.iso8601
-      )
-    end
-
-    def final_status(result_count, summary)
-      result_count.zero? && summary[:error].present? ? "failed" : "completed"
-    end
-
-    def completion_message(result_count, summary)
-      return "Search complete — #{result_count} #{'result'.pluralize(result_count)} found." if result_count.positive?
-
-      summary[:error].presence || "Search complete — no relevant results found."
     end
 
     def update_status(attributes)

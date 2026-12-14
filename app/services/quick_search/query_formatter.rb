@@ -26,13 +26,13 @@ module QuickSearch
 
     def tokenize
       dork_operators = Regexp.union(DORK_OPERATORS)
-      @query.scan(/(?:#{dork_operators}):"[^"]*"|"[^"]*"|\(|\)|[^\s()]+/i)
+      @query.scan(/-?(?:#{dork_operators}):"[^"]*"|"[^"]*"|\(|\)|[^\s()]+/i)
     end
 
     def format_token(token)
       return token if quoted?(token) || %w[( )].include?(token)
       return token.upcase if BOOLEAN_OPERATORS.include?(token.upcase)
-      return token if dork_operator?(token) || token.start_with?("/")
+      return token if dork_operator?(token) || token.start_with?("/") || token.start_with?("-")
 
       %("#{token.delete('"')}")
     end
@@ -43,6 +43,7 @@ module QuickSearch
 
     def dork_operator?(token)
       operator, value = token.split(":", 2)
+      operator = operator.delete_prefix("-")
       value.present? && DORK_OPERATORS.include?(operator.downcase)
     end
   end

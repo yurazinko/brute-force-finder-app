@@ -296,7 +296,15 @@ RSpec.describe Results::MainContentExtractor, type: :service do
         expect(extraction).to be_failed
       end
 
-      it "rejects a semantic content region dominated by links" do
+      it "accepts short directory-style content instead of applying an arbitrary text-length threshold" do
+        html = "<html><body><main><ul><li><a href='/config'>config.yml</a></li></ul></main></body></html>"
+        extraction = described_class.call(html, url: url)
+
+        expect(extraction).to be_degraded
+        expect(extraction.text).to include("config.yml")
+      end
+
+      it "accepts a semantic content region dominated by links when it is a directory listing" do
         html = <<~HTML
           <html><body><main>
             <a href="/one">First resource with a long description of distributed storage systems</a>
@@ -306,7 +314,20 @@ RSpec.describe Results::MainContentExtractor, type: :service do
 
         extraction = described_class.call(html, url: url)
 
-        expect(extraction).to be_failed
+        expect(extraction).to be_degraded
+        expect(extraction.text).to include("first resource")
+      end
+    end
+
+    context "when normalizing extracted Markdown" do
+      it "preserves punctuation-bearing identifiers and hashtags" do
+        allow(Nokodown).to receive(:extract).and_return(
+          double(mode: :page, markdown: "C# developer\nid_rsa api_key node_modules #hashtag")
+        )
+
+        extraction = described_class.call("<html><body><main>content</main></body></html>", url: url)
+
+        expect(extraction.text).to include("c#", "id_rsa", "api_key", "node_modules", "#hashtag")
       end
     end
 
@@ -321,7 +342,8 @@ RSpec.describe Results::MainContentExtractor, type: :service do
           url: url
         )
 
-        expect(extraction).to be_failed
+        expect(extraction).to be_degraded
+        expect(extraction.text).to eq("too little text")
       end
 
       it "fails when Nokodown returns no content" do

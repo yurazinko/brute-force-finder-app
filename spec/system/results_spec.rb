@@ -67,7 +67,9 @@ RSpec.describe "Results", type: :system do
     )
     expect(result).to have_attributes(relevance_score: 100, verification_status: "pending")
 
-    visit search_path(search)
+    # Pending title/URL candidates belong to the less-relevant feed until
+    # their page content has been verified.
+    visit search_path(search, show_less_relevant: true)
     expect(page).to have_css("turbo-cable-stream-source[connected]")
     expect(page).to have_css("#counter_unread", text: "1")
 

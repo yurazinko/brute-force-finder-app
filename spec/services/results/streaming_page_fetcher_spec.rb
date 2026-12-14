@@ -100,10 +100,14 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
     end
 
     context "when CAPTCHA indicator is detected in initial chunk" do
-      let(:captcha_chunk) { "<html><head><title>Just a moment...</title></head><body>cf-turnstile</body></html>" }
+      let(:captcha_chunk) { "<html><head><title>Just a moment...</title></head><body>cf-chl-xyz</body></html>" }
 
       before do
-        stub_request(:get, target_url).to_return(body: captcha_chunk)
+        stub_request(:get, target_url).to_return(
+          status: 403,
+          headers: { "Server" => "cloudflare" },
+          body: captcha_chunk
+        )
       end
 
       it "aborts stream and returns captcha FetchResult" do
@@ -116,10 +120,14 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
 
     context "when the server returns a CAPTCHA or challenge status" do
       [403, 429, 503].each do |status_code|
-        it "returns a CAPTCHA status for HTTP #{status_code} even without a body marker" do
+        it "returns an HTTP error for status #{status_code} without a specific challenge marker" do
           stub_request(:get, target_url).to_return(status: status_code, body: "temporarily unavailable")
 
-          expect(fetch).to be_captcha_detected
+          result = fetch
+
+          expect(result).to be_error
+          expect(result).not_to be_captcha_detected
+          expect(result.status_code).to eq(status_code)
         end
       end
     end
@@ -127,18 +135,21 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
     context "when Cloudflare returns a non-success response" do
       before do
         stub_request(:get, target_url)
-          .to_return(status: 502, headers: { "Server" => "cloudflare" }, body: "challenge")
+          .to_return(status: 502, headers: { "Server" => "cloudflare" }, body: "cf-chl-xyz challenge")
       end
 
       it "treats the response as a CAPTCHA challenge" do
-        expect(fetch).to be_captcha_detected
+        result = fetch
+
+        expect(result).to be_captcha_detected
+        expect(result.status_code).to eq(502)
       end
     end
 
     context "when a large first chunk contains a CAPTCHA marker" do
       before do
-        body = "<html><body>#{'a' * 20_000} cf-turnstile#{'b' * 20_000}</body></html>"
-        stub_request(:get, target_url).to_return(body: body)
+        body = "<html><body>#{'a' * 20_000} cf-chl-xyz#{'b' * 20_000}</body></html>"
+        stub_request(:get, target_url).to_return(status: 403, headers: { "Server" => "cloudflare" }, body: body)
       end
 
       it "checks the first 32 KB even when the first chunk exceeds that size" do
@@ -223,6 +234,58 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
       end
     end
 
+    context "when the server returns a non-success HTTP status" do
+      [404, 410, 500].each do |status_code|
+        it "does not verify a page returned with HTTP #{status_code}" do
+          stub_request(:get, target_url).to_return(
+            status: status_code,
+            headers: { "Content-Type" => "text/html" },
+            body: "<html><body><main><p>Ruby developer page</p></main></body></html>"
+          )
+
+          result = fetch
+
+          expect(result.status).to eq(:error)
+          expect(result.status_code).to eq(status_code)
+        end
+      end
+    end
+
+    context "when response content type is not HTML" do
+      it "matches short text/plain bodies without applying HTML extraction thresholds" do
+        stub_request(:get, target_url).to_return(
+          status: 200,
+          headers: { "Content-Type" => "text/plain; charset=utf-8" },
+          body: "C# id_rsa api_key"
+        )
+
+        result = fetch
+        expect(result.status).to eq(:verified)
+        expect(result.text).to eq("c# id_rsa api_key")
+        expect(result.content_type).to eq("text/plain")
+      end
+
+      it "sniffs short plain-text responses when the server omits Content-Type" do
+        stub_request(:get, target_url).to_return(status: 200, body: "C# id_rsa api_key")
+
+        result = fetch
+
+        expect(result.status).to eq(:verified)
+        expect(result.content_type).to eq("text/plain")
+        expect(result.text).to eq("c# id_rsa api_key")
+      end
+
+      it "does not pass PDF or binary content through the HTML extractor" do
+        stub_request(:get, target_url).to_return(
+          status: 200,
+          headers: { "Content-Type" => "application/pdf" },
+          body: "%PDF-1.7 binary payload"
+        )
+
+        expect(fetch.status).to eq(:unsupported_content_type)
+      end
+    end
+
     context "when connection drops or fails" do
       before do
         stub_request(:get, target_url).to_raise(SocketError.new("Connection refused"))
@@ -233,6 +296,7 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
 
         result = fetch
         expect(result).to be_error
+        expect(result.status_code).to be_nil
       end
     end
   end

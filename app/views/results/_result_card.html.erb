@@ -18,10 +18,19 @@
 
   engine = result.engine.presence || "N/A"
   verification_status = result.verification_status.to_s
+  verification_label = if verification_status == "unverified_captcha"
+                         "CAPTCHA — not verified"
+                       elsif verification_status == "unverified_degraded"
+                         "Extraction incomplete — not verified"
+                       else
+                         "Fetch failed: #{verification_status.split('_').last}"
+                       end
   match_label = if verification_status == "pending"
                   "Preview / Metadata signals:"
                 elsif verification_status == "verified"
                   "Page matches:"
+                elsif verification_status == "mismatch"
+                  "Fetched page signals:"
                 else
                   "Recovered page signals:"
                 end
@@ -80,8 +89,10 @@
     <!-- Relevance Score -->
     <% score_title = if verification_status == "pending"
                        "Provisional candidate score based only on title and URL; full-page verification is pending"
+                     elsif verification_status == "mismatch"
+                       "Fetched page content did not satisfy the query; score uses only extracted page text"
                      else
-                       "Score based on extracted main-page content; missing the first group is penalized"
+                       "Score based on extracted page content; degraded extraction remains unverified"
                      end %>
     <div class="shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono font-medium border <%= score_badge_class %>"
          title="<%= score_title %>">
@@ -109,7 +120,6 @@
 
   <div class="bg-breeze-view p-3 sm:p-3.5 rounded-lg border border-breeze-border/60 shadow-inner h-20 sm:h-24 overflow-hidden"
        title="Search-engine preview only. Full-page verification uses the extracted main content, not this preview.">
-    <div class="text-[9px] uppercase tracking-wider text-breeze-muted/70 font-semibold mb-1">Search-engine preview</div>
     <p class="text-xs sm:text-sm text-breeze-text font-sans break-words line-clamp-2 leading-relaxed">
       <%= result.content.presence || "* No preview content available *" %>
     </p>
@@ -133,9 +143,11 @@
       <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20 shadow-2xs" title="Awaiting full page verification">
         ⏳ Pending verification
       </span>
+    <% elsif verification_status == "mismatch" %>
+      <span class="text-xs text-slate-400">Page content does not satisfy the query</span>
     <% elsif verification_status.start_with?("unverified") %>
-      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20 shadow-2xs" title="Full page fetching failed or required captcha verification">
-        ⚠️ <%= verification_status == "unverified_captcha" ? "CAPTCHA — not verified" : "Unverified: #{verification_status.split('_').last}" %>
+      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20 shadow-2xs" title="Page fetching failed, a CAPTCHA blocked access, or extraction/content type was unsupported">
+        ⚠️ <%= verification_label %>
       </span>
     <% end %>
   </div>

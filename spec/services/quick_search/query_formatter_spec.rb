@@ -23,6 +23,15 @@ RSpec.describe QuickSearch::QueryFormatter, type: :service do
         .to eq('intitle:"ruby jobs" "developer"')
     end
 
+    it "preserves unary-minus keyword exclusions without quoting the minus sign" do
+      expect(described_class.call("python -django")).to eq('"python" -django')
+    end
+
+    it "preserves negative dork operators and their quoted phrases" do
+      expect(described_class.call('-site:spam.example -intitle:"senior engineer" python'))
+        .to eq('-site:spam.example -intitle:"senior engineer" "python"')
+    end
+
     it "returns an empty string for blank queries" do
       expect(described_class.call("  ")).to eq("")
     end

@@ -459,6 +459,7 @@ PLATFORMS
   x86_64-linux-musl
 
 DEPENDENCIES
+  addressable (~> 2.10)
   annotaterb
   bootsnap
   brakeman

@@ -4,29 +4,47 @@ module QuickSearches
   class ResultVerificationJob < ApplicationJob
     sidekiq_options queue: :verifications, retry: 0
 
-    def perform(token, user_id, url_hash)
-      @token = token
-      @user_id = user_id
-      @url_hash = url_hash
-      @search = nil
+    MAX_FETCH_ATTEMPTS = Results::VerificationJob::MAX_FETCH_ATTEMPTS
+    RETRY_DELAYS = Results::VerificationJob::RETRY_DELAYS
 
-      return unless pending_verification_needed?
-
-      @search = build_transient_search
-      result = build_result(load_attributes)
-      keyword_groups = Results::DorkParser.parse_groups(@search.query_conditions)
-
-      publish_progress
-      persist_and_broadcast(verification_attributes(result, keyword_groups))
+    def perform(token, user_id, url_hash, attempt = 0)
+      initialize_verification(token, user_id, url_hash)
+      verify_pending_result(attempt) if pending_verification_needed?
     rescue StandardError => e
       handle_verification_error(e)
     ensure
-      finalize_verification
+      finalize_verification unless @rescheduled
     end
 
     private
 
     attr_reader :token, :user_id, :url_hash, :search
+
+    def initialize_verification(token, user_id, url_hash)
+      @token = token
+      @user_id = user_id
+      @url_hash = url_hash
+      @rescheduled = false
+    end
+
+    def verify_pending_result(attempt)
+      @search = build_transient_search
+      result = build_result(load_attributes)
+      return if throttled?(result, attempt)
+
+      publish_progress
+      persist_outcome(Results::PageVerifier.call(result, search: search), result, attempt)
+    end
+
+    def persist_outcome(outcome, result, attempt)
+      if outcome.retryable && attempt < MAX_FETCH_ATTEMPTS
+        schedule_retry(attempt)
+        return
+      end
+
+      attributes = outcome.attributes || terminal_failure_attributes(result, outcome.fetch_result)
+      persist_and_broadcast(attributes)
+    end
 
     def pending_verification_needed?
       @quick_search = QuickSearch::Store.fetch(token, user_id: user_id)
@@ -51,6 +69,24 @@ module QuickSearches
 
     def build_result(attributes) = Result.new(attributes).tap { |record| record.search = search }
 
+    def throttled?(result, attempt)
+      domain = Addressable::URI.parse(result.url).host
+      return false if domain.blank?
+      return false if Results::DomainThrottle.acquire?(domain)
+
+      self.class.perform_in(rand(3..6).seconds, token, user_id, url_hash, attempt)
+      @rescheduled = true
+      true
+    rescue Addressable::URI::InvalidURIError
+      false
+    end
+
+    def schedule_retry(attempt)
+      delay = RETRY_DELAYS.fetch(attempt, RETRY_DELAYS.last)
+      self.class.perform_in(delay, token, user_id, url_hash, attempt + 1)
+      @rescheduled = true
+    end
+
     def publish_progress
       total = @quick_search.fetch("verification_total_count", 0).to_i
       completed = @quick_search.fetch("verification_completed_count", 0).to_i
@@ -63,73 +99,19 @@ module QuickSearches
       QuickSearch::Broadcaster.status(token, state) if state
     end
 
-    def verification_attributes(result, keyword_groups)
-      fetch_result = Results::StreamingPageFetcher.fetch_and_match(result.url, keyword_groups: keyword_groups)
-
-      if fetch_result.captcha_detected?
-        captcha_attributes(result, keyword_groups)
-      elsif fetch_result.status == :verified
-        verified_attributes(result, fetch_result, keyword_groups)
-      else
-        unverified_page_attributes(result, fetch_result, keyword_groups)
-      end
-    end
-
-    def verified_attributes(result, fetch_result, keyword_groups)
-      rank = Results::RelevanceRanker.call(
-        result,
-        fetch_result.text,
-        keyword_groups,
-        result.url,
-        strict_mode: result.search.strict_mode?
-      )
-
-      if rank.verification_status == "verified"
-        return {
-          relevance_score: rank.relevance_score,
-          matched_keywords: Array(rank.matched_keywords).uniq,
-          verification_status: "verified"
-        }
-      end
-
-      unverified_page_attributes(result, fetch_result, keyword_groups, rank_result: rank)
-    end
-
-    def unverified_page_attributes(result, fetch_result, keyword_groups, rank_result: nil)
-      Results::UnverifiedPageScorer.call(
-        result,
-        text: fetch_result.text,
-        keyword_groups: keyword_groups,
-        strict_mode: result.search.strict_mode?,
-        rank_result: rank_result
-      )
-    end
-
-    def captcha_attributes(result, keyword_groups)
-      attributes = Results::UnverifiedPageScorer.call(
-        result,
-        text: "",
-        keyword_groups: keyword_groups,
-        strict_mode: result.search.strict_mode?
-      )
-      attributes[:verification_status] = "unverified_captcha"
-      apply_captcha_score_floor(attributes, result, keyword_groups)
-    end
-
-    def apply_captcha_score_floor(attributes, result, keyword_groups)
-      return attributes unless captcha_candidate?(result, keyword_groups)
-
-      score = attributes[:relevance_score].to_i
-      floor = Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR
-      attributes.merge(relevance_score: [score, floor].max)
-    end
-
-    def captcha_candidate?(result, keyword_groups)
-      Results::RelevanceRanker.captcha_candidate?(
+    def terminal_failure_attributes(result, fetch_result)
+      status = fetch_result&.status == :captcha ? "unverified_captcha" : "unverified_error"
+      parsed = Results::DorkParser.parse(search.query_conditions)
+      score = if status == "unverified_captcha" && Results::RelevanceRanker.captcha_candidate?(
         result.matched_keywords,
-        keyword_groups,
-        strict_mode: result.search.strict_mode?
+        parsed.groups,
+        strict_mode: search.strict_mode?
       )
+                Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR
+              else
+                0
+              end
+      { verification_status: status, relevance_score: score, matched_keywords: [] }
     end
 
     def persist_and_broadcast(attributes)
@@ -141,39 +123,14 @@ module QuickSearches
 
     def handle_verification_error(error)
       Rails.logger.warn(
-        "[QuickSearches::Results::VerificationJob] Verification failed for #{url_hash}: " \
+        "[QuickSearches::ResultVerificationJob] Verification failed for #{url_hash}: " \
         "#{error.class}: #{error.message}"
       )
       persist_and_broadcast(verification_error_attributes)
     end
 
     def verification_error_attributes
-      attributes = load_attributes
-      return { verification_status: "unverified_error", matched_keywords: [] } if attributes.blank?
-
-      score_verification_error(attributes)
-    rescue StandardError => e
-      log_verification_error_scoring_failure(e)
-      { verification_status: "unverified_error", matched_keywords: [] }
-    end
-
-    def score_verification_error(attributes)
-      @search ||= build_transient_search
-      result = build_result(attributes)
-      groups = Results::DorkParser.parse_groups(search.query_conditions)
-      Results::UnverifiedPageScorer.call(
-        result,
-        text: "",
-        keyword_groups: groups,
-        strict_mode: search.strict_mode?
-      )
-    end
-
-    def log_verification_error_scoring_failure(error)
-      Rails.logger.warn(
-        "[QuickSearches::Results::VerificationJob] Could not score failed verification for #{url_hash}: " \
-        "#{error.class}: #{error.message}"
-      )
+      { verification_status: "unverified_error", relevance_score: 0, matched_keywords: [] }
     end
 
     def finalize_verification

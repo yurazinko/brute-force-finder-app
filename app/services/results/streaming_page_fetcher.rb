@@ -8,15 +8,13 @@ module Results
     MAX_BYTES = Results::PageFetcher::MAX_BODY_SIZE
     REQUEST_IO_TIMEOUT = 5
     TOTAL_DEADLINE_SECONDS = 15
-
-    class FetchDeadlineExceeded < StandardError; end
-    CAPTCHA_PREFIX_BYTES = 32_768
     MAX_REDIRECTS = 3
 
+    class FetchDeadlineExceeded < StandardError; end
+
     StreamState = Struct.new(
-      :html_content,
+      :body,
       :bytes_received,
-      :detected_captcha,
       :response_from_fragment,
       :buffering_stopped,
       :truncated,
@@ -35,10 +33,11 @@ module Results
 
     def fetch
       @deadline = monotonic_now + TOTAL_DEADLINE_SECONDS
-      html_content, captcha, truncated = fetch_stream
-      return captcha_result if captcha
+      body, response, truncated = fetch_stream
+      return captcha_result(response) if captcha_response?(response, body)
+      return http_error_result(response) unless successful_response?(response)
 
-      extracted_page_result(html_content, truncated)
+      extract_response_body(body, response, truncated)
     rescue StandardError => e
       log_fetch_failure(e)
       error_result
@@ -50,52 +49,24 @@ module Results
       Timeout.timeout(TOTAL_DEADLINE_SECONDS, FetchDeadlineExceeded) { stream_page_content(@url) }
     end
 
-    def captcha_result
-      Results::PageFetcher::FetchResult.new(text: "", status: :captcha)
-    end
-
-    def extracted_page_result(html_content, truncated)
-      extraction = Results::MainContentExtractor.call(html_content, url: @url)
-      Results::PageFetcher::FetchResult.new(
-        text: extraction.text,
-        status: extraction_status(extraction, truncated),
-        extraction_source: extraction.source,
-        truncated: truncated
-      )
-    end
-
-    def log_fetch_failure(error)
-      Rails.logger.warn("[StreamingPageFetcher] Failed to fetch #{@url}: #{error.message}")
-    end
-
-    def error_result = Results::PageFetcher::FetchResult.new(text: "", status: :error)
-
-    def extraction_status(extraction, truncated)
-      return :extraction_failed if extraction.failed?
-      return :degraded if truncated || extraction.degraded?
-
-      :verified
-    end
-
     def stream_page_content(current_url, redirects_remaining = MAX_REDIRECTS)
       check_deadline!
       raise "Too many HTTP redirects" if redirects_remaining.negative?
       raise "SSRF blocked: unsafe URL destination (#{current_url})" unless Results::SafeUrlValidator.safe?(current_url)
 
-      uri = URI.parse(current_url)
+      uri = URI.parse(Addressable::URI.parse(current_url).normalize.to_s)
       state = initial_stream_state
       response = perform_stream_request(uri, state) || state.response_from_fragment
 
       return follow_redirect(uri, response, redirects_remaining) if redirect_response?(response)
 
-      [state.html_content, state.detected_captcha || captcha_response?(response), state.truncated]
+      [state.body, response, state.truncated]
     end
 
     def initial_stream_state
       StreamState.new(
-        html_content: +"",
+        body: +"",
         bytes_received: 0,
-        detected_captcha: false,
         response_from_fragment: nil,
         buffering_stopped: false,
         truncated: false
@@ -112,48 +83,27 @@ module Results
       ) do |chunk|
         next if state.buffering_stopped
 
-        # HTTParty 0.17+ yields a ResponseFragment exposing its HTTP response.
-        # Capture that metadata before breaking so redirects/status are retained.
-        break if process_chunk(chunk, state) == :break
+        break if append_chunk(chunk, state) == :break
       end
     end
 
-    def process_chunk(chunk, state)
-      check_deadline!
-      append_chunk(chunk.to_s, state)
-
-      if captcha_prefix_detected?(state.html_content)
-        state.detected_captcha = true
-        return stop_or_pause(chunk, state)
-      end
+    def append_chunk(chunk, state)
+      chunk_text = chunk.to_s
+      remaining_bytes = MAX_BYTES - state.bytes_received
+      state.body << chunk_text.byteslice(0, remaining_bytes) if remaining_bytes.positive?
+      state.bytes_received += chunk_text.bytesize
+      state.truncated = true if state.bytes_received >= MAX_BYTES
 
       return unless state.truncated
 
-      stop_or_pause(chunk, state)
-    end
-
-    def append_chunk(chunk_text, state)
-      remaining_bytes = MAX_BYTES - state.bytes_received
-      state.html_content << chunk_text.byteslice(0, remaining_bytes) if remaining_bytes.positive?
-      state.bytes_received += chunk_text.bytesize
-      state.truncated = true if state.bytes_received >= MAX_BYTES
-    end
-
-    def captcha_prefix_detected?(html_content)
-      captcha_prefix = html_content.byteslice(0, CAPTCHA_PREFIX_BYTES).to_s
-      captcha_prefix.match?(Results::PageFetcher::CAPTCHA_REGEX)
-    end
-
-    def stop_or_pause(chunk, state)
       state.response_from_fragment = fragment_http_response(chunk)
-      return :break if state.response_from_fragment
-
-      state.buffering_stopped = true
-      nil
+      state.buffering_stopped = state.response_from_fragment.nil?
+      :break
     end
 
     def follow_redirect(uri, response, redirects_remaining)
-      redirect_url = URI.join(uri, response_header(response, "location")).to_s
+      location = response_header(response, "location")
+      redirect_url = Addressable::URI.join(uri.to_s, location.to_s).to_s
       stream_page_content(redirect_url, redirects_remaining - 1)
     end
 
@@ -164,24 +114,61 @@ module Results
     def response_header(response, name)
       return unless response
 
-      if response.respond_to?(:headers)
-        response.headers[name]
-      else
-        response[name]
-      end
+      headers = response.respond_to?(:headers) ? response.headers : response
+      headers[name] || headers[name.downcase] || headers[name.upcase]
     end
 
     def redirect_response?(response)
-      response && response.code.to_i.in?([301, 302, 303, 307, 308]) && response_header(response, "location").present?
+      response && response.code.to_i.in?([301, 302, 303, 307, 308]) &&
+        response_header(response, "location").present?
     end
 
-    def captcha_response?(response)
-      return false unless response
+    def successful_response?(response)
+      return true unless response
 
-      status = response.code.to_i
-      return true if [403, 429, 503].include?(status)
+      response.code.to_i.between?(200, 299)
+    end
 
-      response_header(response, "server").to_s.downcase.include?("cloudflare") && status != 200
+    def captcha_response?(response, body)
+      challenge_header = response_header(response, "cf-mitigated").to_s.casecmp("challenge").zero?
+      return true if challenge_header
+      return false if body.to_s.empty?
+
+      marker_present = body.to_s.match?(Results::PageFetcher::CAPTCHA_REGEX)
+      return false unless marker_present
+
+      status = response&.code.to_i
+      cloudflare = response_header(response, "server").to_s.downcase.include?("cloudflare")
+      blocked_status = [403, 429, 503].include?(status)
+      blocked_status || cloudflare
+    end
+
+    def extract_response_body(body, response, truncated)
+      StreamingPageBodyProcessor.call(body, url: @url, response: response, truncated: truncated)
+    end
+
+    def captcha_result(response)
+      empty_fetch_result(:captcha, response)
+    end
+
+    def http_error_result(response)
+      empty_fetch_result(:error, response)
+    end
+
+    def error_result
+      empty_fetch_result(:error)
+    end
+
+    def empty_fetch_result(status, response = nil)
+      PageFetcher::FetchResult.new(
+        text: "",
+        status: status,
+        status_code: response&.code&.to_i
+      )
+    end
+
+    def log_fetch_failure(error)
+      Rails.logger.warn("[StreamingPageFetcher] Failed to fetch #{@url}: #{error.class}: #{error.message}")
     end
 
     def monotonic_now
@@ -195,7 +182,7 @@ module Results
     def headers
       {
         "User-Agent" => Results::PageFetcher::USER_AGENTS.sample,
-        "Accept" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept" => "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
         "Accept-Language" => "en-US,en;q=0.9"
       }
     end

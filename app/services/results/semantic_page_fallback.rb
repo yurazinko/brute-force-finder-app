@@ -7,6 +7,13 @@ module Results
   # It relies on document semantics and generic content-region conventions,
   # never on vocabulary belonging to a particular vertical or search domain.
   class SemanticPageFallback
+    RELATED_HEADING = /
+      \A(?:
+        related\ content|related\ items|
+        recommended(?:\ items|\ resources|\ products)?|similar\ (?:content|items|resources)
+      )\z
+    /ix
+
     BOILERPLATE_SELECTORS = [
       "script", "style", "noscript", "svg", "nav", "footer", "aside", "form",
       "iframe", "object", "embed", "button", "[role='navigation']",
@@ -37,10 +44,6 @@ module Results
       "[itemprop='description']"
     ].freeze
 
-    MIN_TEXT_LENGTH = 60
-    MIN_WORD_COUNT = 8
-    MAX_LINK_DENSITY = 0.60
-
     def self.call(html, url: nil)
       new(html, url: url).call
     end
@@ -59,10 +62,7 @@ module Results
       return if multiple_content_units?(candidate)
 
       text = normalize_text(candidate.text)
-      return unless substantial_text?(text)
-      return if link_heavy?(candidate, text)
-
-      text
+      text.presence
     rescue LoadError, StandardError => e
       Rails.logger.warn("[SemanticPageFallback] Extraction failed for #{@url}: #{e.class}: #{e.message}")
       nil
@@ -72,12 +72,26 @@ module Results
 
     def remove_boilerplate!(document)
       document.css(BOILERPLATE_SELECTORS.join(", ")).remove
+      remove_boilerplate_headings(document)
+      remove_boilerplate_identifiers(document)
+    end
 
-      document.css("[id], [class], [data-testid], [aria-label]").each do |node|
-        identifier = [node["id"], node["class"], node["data-testid"], node["aria-label"]]
-                     .compact.join(" ")
-        node.remove if identifier.match?(BOILERPLATE_CLASS_OR_ID)
+    def remove_boilerplate_headings(document)
+      document.css("h1, h2, h3, h4, h5, h6").each do |heading|
+        heading.remove if heading.text.to_s.strip.match?(RELATED_HEADING)
       end
+    end
+
+    def remove_boilerplate_identifiers(document)
+      document.css("[id], [class], [data-testid], [aria-label]").each do |node|
+        node.remove if boilerplate_identifier?(node)
+      end
+    end
+
+    def boilerplate_identifier?(node)
+      identifier = [node["id"], node["class"], node["data-testid"], node["aria-label"]]
+                   .compact.join(" ")
+      identifier.match?(BOILERPLATE_CLASS_OR_ID)
     end
 
     def unique_candidate(document)
@@ -101,17 +115,8 @@ module Results
         candidate.css("[itemprop='itemListElement']").length > 1
     end
 
-    def substantial_text?(text)
-      text.length >= MIN_TEXT_LENGTH && text.split.length >= MIN_WORD_COUNT
-    end
-
-    def link_heavy?(candidate, text)
-      linked_text_length = candidate.css("a").sum { |link| normalize_text(link.text).length }
-      linked_text_length.fdiv([text.length, 1].max) >= MAX_LINK_DENSITY
-    end
-
     def normalize_text(value)
-      value.to_s.gsub(/[\s\u00a0]+/, " ").strip
+      KeywordMatcher.normalize(value)
     end
   end
 end

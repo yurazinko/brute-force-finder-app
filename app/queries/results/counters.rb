@@ -53,7 +53,7 @@ module Results
         if search.nil?
           global_feed_raw_counts(scope)
         else
-          scope.group("results.status", "results.acknowledged", less_relevant_condition(search)).count
+          scope.group("results.status", "results.acknowledged", Results::LessRelevantCondition.call(search)).count
         end
       end
 
@@ -130,18 +130,19 @@ module Results
       def global_feed_raw_counts(scope)
         grouped = scope.joins(:search).group(
           "results.search_id", "searches.relevance_mode",
-          "results.status", "results.acknowledged", "results.relevance_score"
+          "results.status", "results.acknowledged", "results.relevance_score", "results.verification_status"
         ).count
 
-        grouped.each_with_object(Hash.new(0)) do |((_, mode, status, ack, score), count), result|
-          result[[status, ack, less_relevant_score?(score, mode)]] += count
+        grouped.each_with_object(Hash.new(0)) do |((_, mode, status, ack, score, verification_status), count), result|
+          result[[status, ack, less_relevant_score?(score, mode, verification_status)]] += count
         end
       end
 
-      def less_relevant_score?(score, relevance_mode)
-        return false if score.nil?
+      def less_relevant_score?(score, relevance_mode, verification_status)
+        return true unless verification_status.to_s == "verified"
+        return true if score.nil?
 
-        relevance_mode.to_s == "strict" ? score < RelevanceRanker::MAX_SCORE_WITHOUT_CAPTCHA : score <= 0
+        relevance_mode.to_s == "strict" ? score < Result::RELEVANCE_THRESHOLD : score <= 0
       end
 
       def group_by_search_id(raw_data)
@@ -154,23 +155,8 @@ module Results
         query = Results::Query.new(Result.where(search_id: search_ids), options)
         query.filtered_scope
              .joins(:search)
-             .group(:search_id, "results.status", "results.acknowledged", less_relevant_condition(nil))
+             .group(:search_id, "results.status", "results.acknowledged", Results::LessRelevantCondition.call(nil))
              .count
-      end
-
-      def less_relevant_condition(search)
-        max_score = RelevanceRanker::MAX_SCORE_WITHOUT_CAPTCHA
-        if search&.strict_mode?
-          Arel.sql("CASE WHEN results.relevance_score < #{max_score} THEN 1 ELSE 0 END")
-        elsif search
-          Arel.sql("CASE WHEN results.relevance_score <= 0 THEN 1 ELSE 0 END")
-        else
-          Arel.sql(
-            "CASE WHEN searches.relevance_mode = 'strict' THEN " \
-            "CASE WHEN results.relevance_score < #{max_score} THEN 1 ELSE 0 END " \
-            "ELSE CASE WHEN results.relevance_score <= 0 THEN 1 ELSE 0 END END"
-          )
-        end
       end
 
       def boolean(value)

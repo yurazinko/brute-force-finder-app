@@ -10,9 +10,9 @@ RSpec.describe Results::Counters, type: :query do
       let(:search) { create(:search, user: user, show_acknowledged: false, relevance_mode: "balanced") }
 
       # Relevant records (relevance_score > 0)
-      let!(:unread_rel) { create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 50) }
-      let!(:unread_ack_rel) { create(:result, search: search, status: "unread", acknowledged: true, relevance_score: 50) }
-      let!(:watched_rel) { create(:result, search: search, status: "watched", acknowledged: true, relevance_score: 30) }
+      let!(:unread_rel) { create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 50, verification_status: "verified") }
+      let!(:unread_ack_rel) { create(:result, search: search, status: "unread", acknowledged: true, relevance_score: 50, verification_status: "verified") }
+      let!(:watched_rel) { create(:result, search: search, status: "watched", acknowledged: true, relevance_score: 30, verification_status: "verified") }
 
       # Less relevant records (relevance_score <= 0)
       let!(:unread_irrel) { create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 0) }
@@ -62,16 +62,16 @@ RSpec.describe Results::Counters, type: :query do
     context "Scenario 2: When campaign is in STRICT mode" do
       let(:search) { create(:search, user: user, show_acknowledged: false, relevance_mode: "strict") }
 
-      # Fully relevant records (relevance_score >= 100 - 100% group match)
-      let!(:unread_rel) { create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 100) }
-      let!(:watched_rel) { create(:result, search: search, status: "watched", acknowledged: true, relevance_score: 100) }
+      # Fully relevant records (verified and relevance_score >= 75)
+      let!(:unread_rel) { create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 100, verification_status: "verified") }
+      let!(:watched_rel) { create(:result, search: search, status: "watched", acknowledged: true, relevance_score: 100, verification_status: "verified") }
 
-      # Less relevant / partial match records (< 100)
-      let!(:unread_partial) { create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 50) }
+      # Less relevant / partial match records (< 75 or not verified)
+      let!(:unread_partial) { create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 50, verification_status: "verified") }
       let!(:garbage_irrel) { create(:result, search: search, status: "garbage", acknowledged: false, relevance_score: -5) }
 
       it "classifies a 50-point Strict result as less relevant" do
-        create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 50)
+        create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 50, verification_status: "verified")
 
         normal_counts = described_class.calculate_filtered(search.results, { status: "unread" }, search)
         less_counts = described_class.calculate_filtered(
@@ -85,7 +85,7 @@ RSpec.describe Results::Counters, type: :query do
       context "when show_less_relevant = false" do
         let(:options) { { show_less_relevant: "false", status: "unread" } }
 
-        it "counts ONLY fully matching results (>= 100) for each tab" do
+        it "counts verified results meeting the shared threshold (>= 75) for each tab" do
           counts = described_class.calculate_filtered(search.results, options, search)
 
           expect(counts.unread).to eq(1)
@@ -93,7 +93,7 @@ RSpec.describe Results::Counters, type: :query do
           expect(counts.garbage).to eq(0)
         end
 
-        it "detects partial/unmatched results (< 100) as less relevant" do
+        it "detects below-threshold or unverified results as less relevant" do
           counts = described_class.calculate_filtered(search.results, options, search)
           expect(counts.has_less_relevant).to be(true)
         end
@@ -117,12 +117,12 @@ RSpec.describe Results::Counters, type: :query do
     let!(:search_strict) { create(:search, user: user, show_acknowledged: true, relevance_mode: "strict") }
 
     before do
-      create(:result, search: search_balanced, status: "unread", acknowledged: false, relevance_score: 50)
+      create(:result, search: search_balanced, status: "unread", acknowledged: false, relevance_score: 50, verification_status: "verified")
       create(:result, search: search_balanced, status: "unread", acknowledged: false, relevance_score: 0)
 
-      create(:result, search: search_strict, status: "unread", acknowledged: true, relevance_score: 100)
+      create(:result, search: search_strict, status: "unread", acknowledged: true, relevance_score: 100, verification_status: "verified")
       # Змінюємо статус з garbage на unread, щоб він належав до поточної перевірюваної вкладки
-      create(:result, search: search_strict, status: "unread", acknowledged: false, relevance_score: 50)
+      create(:result, search: search_strict, status: "unread", acknowledged: false, relevance_score: 50, verification_status: "verified")
     end
 
     it "returns a Hash with calculated Counts respecting each search's specific relevance mode" do
@@ -149,11 +149,11 @@ RSpec.describe Results::Counters, type: :query do
     let(:strict_search) { create(:search, user: user, relevance_mode: "strict") }
 
     before do
-      create(:result, search: balanced_search, status: "unread", acknowledged: false, relevance_score: 50)
-      create(:result, search: balanced_search, status: "unread", acknowledged: false, relevance_score: 80)
+      create(:result, search: balanced_search, status: "unread", acknowledged: false, relevance_score: 50, verification_status: "verified")
+      create(:result, search: balanced_search, status: "unread", acknowledged: false, relevance_score: 80, verification_status: "verified")
       create(:result, search: balanced_search, status: "unread", acknowledged: false, relevance_score: 0)
-      create(:result, search: strict_search, status: "unread", acknowledged: false, relevance_score: 100)
-      create(:result, search: strict_search, status: "unread", acknowledged: false, relevance_score: 50)
+      create(:result, search: strict_search, status: "unread", acknowledged: false, relevance_score: 100, verification_status: "verified")
+      create(:result, search: strict_search, status: "unread", acknowledged: false, relevance_score: 50, verification_status: "verified")
     end
 
     it "uses each parent search mode for normal and less-relevant counters" do

@@ -73,6 +73,7 @@ RSpec.describe Result, type: :model do
         target: target_rails,
         status: "unread",
         relevance_score: 75,
+        verification_status: "verified",
         url: "https://rubyonrails.org/1",
         url_hash: "hash_rails_1",
         created_at: 2.days.ago
@@ -82,6 +83,7 @@ RSpec.describe Result, type: :model do
         target: target_rails,
         status: "unread",
         relevance_score: 50,
+        verification_status: "verified",
         url: "https://rubyonrails.org/2",
         url_hash: "hash_rails_2",
         created_at: 3.days.ago
@@ -102,6 +104,7 @@ RSpec.describe Result, type: :model do
         target: target_github,
         status: "garbage",
         relevance_score: 100,
+        verification_status: "verified",
         url: "http://github.com/1",
         url_hash: "hash_github_1",
         created_at: 5.days.ago
@@ -111,6 +114,7 @@ RSpec.describe Result, type: :model do
         target: target_github,
         status: "unread",
         relevance_score: 50,
+        verification_status: "verified",
         url: "http://github.com/partial",
         url_hash: "hash_github_partial",
         created_at: 4.days.ago
@@ -155,6 +159,26 @@ RSpec.describe Result, type: :model do
 
       expect(old_stat).to be_nil
       expect(orphan_stat).to be_nil
+    end
+  end
+
+  describe ".relevant" do
+    it "requires verification and applies the same 75-point strict threshold" do
+      verified_threshold = Result.create!(
+        search: strict_search, status: "unread", relevance_score: 75,
+        verification_status: "verified", url: "https://strict.example/75", url_hash: "strict-75"
+      )
+      unverified_high_score = Result.create!(
+        search: strict_search, status: "unread", relevance_score: 100,
+        verification_status: "pending", url: "https://strict.example/pending", url_hash: "strict-pending"
+      )
+      below_threshold = Result.create!(
+        search: strict_search, status: "unread", relevance_score: 74,
+        verification_status: "verified", url: "https://strict.example/74", url_hash: "strict-74"
+      )
+
+      expect(Result.relevant).to include(verified_threshold)
+      expect(Result.relevant).not_to include(unverified_high_score, below_threshold)
     end
   end
 

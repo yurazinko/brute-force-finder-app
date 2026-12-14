@@ -40,8 +40,8 @@ module Results
               .to_a
       end
 
-      def verification_result_ids(new_rows)
-        new_rows.filter_map do |row|
+      def verification_result_ids(inserted_rows)
+        inserted_rows.filter_map do |row|
           next unless row[:status] == "pending" || row[:status].to_s.start_with?("unverified")
 
           row[:id]

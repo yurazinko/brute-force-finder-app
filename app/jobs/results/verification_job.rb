@@ -2,9 +2,10 @@
 
 module Results
   class VerificationJob < ApplicationJob
-    sidekiq_options queue: :verifications, retry: 3
+    sidekiq_options queue: :verifications, retry: 0
 
-    sidekiq_retry_in { |count, _| [30.seconds, 2.minutes, 10.minutes][count] || 30.minutes }
+    MAX_FETCH_ATTEMPTS = 3
+    RETRY_DELAYS = [30.seconds, 2.minutes, 10.minutes].freeze
 
     def self.enqueue_after_commit(result_ids, user_id)
       ids = Array(result_ids).filter_map(&:presence)
@@ -16,115 +17,58 @@ module Results
       end
     end
 
-    def perform(result_id, _user_id = nil)
+    def perform(result_id, user_id = nil, attempt = 0)
       result = Result.find_by(id: result_id)
-      return if result.nil? || result.verification_status == "verified"
-      return if throttled?(result)
+      return if result.nil? || result.verification_status.in?(%w[verified mismatch])
+      return if throttled?(result, user_id, attempt)
 
-      keyword_groups = Results::DorkParser.parse_groups(result.search.query_conditions)
-      fetch_res = Results::StreamingPageFetcher.fetch_and_match(result.url, keyword_groups: keyword_groups)
-
-      case fetch_res.status
-      when :verified
-        apply_successful_verification(result, fetch_res, keyword_groups)
-      when :degraded, :extraction_failed
-        apply_unverified_page_result(result, fetch_res, keyword_groups)
-      else
-        apply_failed_verification(result, fetch_res, keyword_groups)
+      outcome = Results::PageVerifier.call(result, search: result.search)
+      if outcome.retryable && attempt < MAX_FETCH_ATTEMPTS
+        schedule_retry(result.id, user_id, attempt)
+        return
       end
 
+      attributes = outcome.attributes || terminal_failure_attributes(result, outcome.fetch_result)
+      result.update!(attributes)
       SearchCampaigns::LifecycleNotifier.broadcast_result_update(result)
     end
 
     private
 
-    def throttled?(result)
-      domain = extract_domain(result.url)
-      return false unless domain
+    def throttled?(result, user_id, attempt)
+      domain = Addressable::URI.parse(result.url).host
+      return false if domain.blank?
+      return false if Results::DomainThrottle.acquire?(domain)
 
-      cache_key = "domain_throttle:#{domain}"
-
-      acquired = Rails.cache.write(cache_key, true, nx: true, expires_in: 3.seconds)
-
-      unless acquired
-        self.class.perform_in(rand(3..6).seconds, result.id)
-        return true
-      end
-
+      self.class.perform_in(rand(3..6).seconds, result.id, user_id, attempt)
+      true
+    rescue Addressable::URI::InvalidURIError
       false
     end
 
-    def extract_domain(url)
-      URI.parse(url).host
-    rescue StandardError
-      nil
+    def schedule_retry(result_id, user_id, attempt)
+      delay = RETRY_DELAYS.fetch(attempt, RETRY_DELAYS.last)
+      self.class.perform_in(delay, result_id, user_id, attempt + 1)
     end
 
-    def apply_successful_verification(result, fetch_res, keyword_groups)
-      rank_result = rank_page_content(result, fetch_res, keyword_groups)
-      if rank_result.verification_status == "verified"
-        persist_verified_rank(result, rank_result)
-      else
-        apply_unverified_page_result(result, fetch_res, keyword_groups, rank_result: rank_result)
-      end
+    def terminal_failure_attributes(result, fetch_result)
+      status = fetch_result&.status == :captcha ? "unverified_captcha" : "unverified_error"
+      score = if status == "unverified_captcha" && captcha_candidate?(result)
+                RelevanceRanker::CAPTCHA_SCORE_FLOOR
+              else
+                0
+              end
+
+      { verification_status: status, relevance_score: score, matched_keywords: [] }
     end
 
-    def rank_page_content(result, fetch_res, keyword_groups)
-      Results::RelevanceRanker.call(
-        result,
-        fetch_res.text,
-        keyword_groups,
-        result.url,
+    def captcha_candidate?(result)
+      parsed = DorkParser.parse(result.search.query_conditions)
+      RelevanceRanker.captcha_candidate?(
+        result.matched_keywords,
+        parsed.groups,
         strict_mode: result.search.strict_mode?
       )
-    end
-
-    def persist_verified_rank(result, rank_result)
-      result.update!(
-        matched_keywords: Array(rank_result.matched_keywords).uniq,
-        relevance_score: rank_result.relevance_score,
-        verification_status: "verified"
-      )
-    end
-
-    def apply_unverified_page_result(result, fetch_res, keyword_groups, rank_result: nil)
-      attributes = Results::UnverifiedPageScorer.call(
-        result,
-        text: fetch_res.text,
-        keyword_groups: keyword_groups,
-        strict_mode: result.search.strict_mode?,
-        rank_result: rank_result
-      )
-      result.update!(attributes)
-    end
-
-    def apply_failed_verification(result, fetch_res, keyword_groups)
-      strict_mode = result.search.strict_mode?
-      attributes = Results::UnverifiedPageScorer.call(
-        result,
-        text: "",
-        keyword_groups: keyword_groups,
-        strict_mode: strict_mode
-      )
-      attributes[:verification_status] = failed_verification_status(fetch_res)
-      apply_captcha_score_floor(attributes, result, keyword_groups, strict_mode) if fetch_res.captcha_detected?
-      result.update!(attributes)
-    end
-
-    def failed_verification_status(fetch_res)
-      fetch_res.captcha_detected? ? "unverified_captcha" : "unverified_error"
-    end
-
-    def apply_captcha_score_floor(attributes, result, keyword_groups, strict_mode)
-      return unless Results::RelevanceRanker.captcha_candidate?(
-        result.matched_keywords,
-        keyword_groups,
-        strict_mode: strict_mode
-      )
-
-      score = attributes[:relevance_score].to_i
-      floor = Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR
-      attributes[:relevance_score] = [score, floor].max
     end
   end
 end

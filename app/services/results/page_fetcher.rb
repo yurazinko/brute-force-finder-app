@@ -4,12 +4,12 @@ module Results
   class PageFetcher
     MAX_BODY_SIZE = 2 * 1024 * 1024
 
+    # Deliberately specific challenge markers. A normal page containing a
+    # reCAPTCHA/hCaptcha widget is not, by itself, a blocked page.
     CAPTCHA_INDICATORS = [
-      "cf-challenge", "cf-chl-", "cf-turnstile", "cf-turnstile-response",
-      "g-recaptcha", "hcaptcha", "h-captcha", "captcha challenge",
-      "just a moment...", "attention required!", "are you a human?",
-      "verify you are a human", "please complete the security check",
-      "security check required"
+      "cf-chl-", "cf-challenge", "cf-browser-verification", "challenge-platform",
+      "checking your browser", "attention required! | cloudflare",
+      "enable javascript and cookies to continue"
     ].freeze
 
     CAPTCHA_REGEX = Regexp.new(
@@ -24,9 +24,12 @@ module Results
       "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0"
     ].freeze
 
-    FetchResult = Struct.new(:text, :status, :extraction_source, :truncated, keyword_init: true) do
+    FetchResult = Struct.new(
+      :text, :status, :extraction_source, :truncated, :status_code, :content_type,
+      keyword_init: true
+    ) do
       def captcha_detected? = status == :captcha
-      def error? = %i[error extraction_failed].include?(status)
+      def error? = %i[error extraction_failed unsupported_content_type].include?(status)
       def extraction_failed? = status == :extraction_failed
       def degraded? = status == :degraded
       def verified? = status == :verified
