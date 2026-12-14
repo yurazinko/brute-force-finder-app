@@ -30,6 +30,7 @@ RSpec.describe QuickSearches::ResultVerificationJob, type: :job do
   end
 
   before do
+    allow(Results::DomainThrottle).to receive(:acquire?).and_return(true)
     allow(QuickSearch::Store).to receive_messages(
       fetch: state,
       result: attributes,
@@ -44,7 +45,9 @@ RSpec.describe QuickSearches::ResultVerificationJob, type: :job do
   end
 
   it "marks CAPTCHA results without trying to solve them and broadcasts the updated card" do
-    described_class.new.perform(token, user_id, attributes.fetch("url_hash"))
+    described_class.new.perform(
+      token, user_id, attributes.fetch("url_hash"), Results::VerificationJob::MAX_FETCH_ATTEMPTS
+    )
 
     expect(QuickSearch::Store).to have_received(:update_result!).with(
       token,
@@ -89,6 +92,7 @@ RSpec.describe QuickSearches::ResultVerificationJob, type: :job do
     end
 
     before do
+      allow(Results::DomainThrottle).to receive(:acquire?).and_return(true)
       allow(QuickSearch::Store).to receive_messages(
         fetch: state,
         result: attributes,
@@ -123,7 +127,7 @@ RSpec.describe QuickSearches::ResultVerificationJob, type: :job do
         token,
         url_hash: "degraded-result-hash",
         attributes: hash_including(
-          verification_status: "unverified_error",
+          verification_status: "unverified_degraded",
           relevance_score: 74,
           matched_keywords: %w[ruby developer]
         )
@@ -160,6 +164,7 @@ RSpec.describe QuickSearches::ResultVerificationJob, type: :job do
   end
 
   before do
+    allow(Results::DomainThrottle).to receive(:acquire?).and_return(true)
     allow(QuickSearch::Store).to receive_messages(
       fetch: state,
       result: attributes,
@@ -223,8 +228,8 @@ RSpec.describe QuickSearches::ResultVerificationJob, type: :job do
       token,
       url_hash: "page-match-result-hash",
       attributes: hash_including(
-        verification_status: "unverified_error",
-        relevance_score: 65,
+        verification_status: "mismatch",
+        relevance_score: 50,
         matched_keywords: ["ruby"]
       )
     )
@@ -235,14 +240,16 @@ RSpec.describe QuickSearches::ResultVerificationJob, type: :job do
       Results::PageFetcher::FetchResult.new(text: "", status: :error)
     )
 
-    described_class.new.perform(token, user_id, attributes.fetch("url_hash"))
+    described_class.new.perform(
+      token, user_id, attributes.fetch("url_hash"), Results::VerificationJob::MAX_FETCH_ATTEMPTS
+    )
 
     expect(QuickSearch::Store).to have_received(:update_result!).with(
       token,
       url_hash: "page-match-result-hash",
       attributes: hash_including(
         verification_status: "unverified_error",
-        relevance_score: 65,
+        relevance_score: 0,
         matched_keywords: []
       )
     )

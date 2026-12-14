@@ -41,6 +41,7 @@ RSpec.describe Targets::LowYieldQuery, type: :query do
           target: productive_target,
           url: "https://productive.com/item1",
           relevance_score: 5,
+          verification_status: "verified",
           created_at: 2.days.ago
         )
         create(
@@ -49,6 +50,7 @@ RSpec.describe Targets::LowYieldQuery, type: :query do
           target: strict_partial_target,
           url: "https://strict-partial.com/item1",
           relevance_score: 50,
+          verification_status: "verified",
           created_at: 2.days.ago
         )
         create(
@@ -57,6 +59,7 @@ RSpec.describe Targets::LowYieldQuery, type: :query do
           target: strict_productive_target,
           url: "https://strict-productive.com/item1",
           relevance_score: 100,
+          verification_status: "verified",
           created_at: 2.days.ago
         )
       end

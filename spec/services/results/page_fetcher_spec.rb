@@ -115,20 +115,21 @@ RSpec.describe Results::PageFetcher, type: :service do
     context "when CAPTCHA is detected" do
       context "via HTTP status codes" do
         [403, 429, 503].each do |status_code|
-          it "returns captcha status for HTTP #{status_code}" do
+          it "treats HTTP #{status_code} as an error unless a Cloudflare challenge is identified" do
             stub_request(:get, target_url).to_return(status: status_code, body: "Access Blocked")
 
             result = fetch
-            expect(result).to be_captcha_detected
+            expect(result).to be_error
+            expect(result).not_to be_captcha_detected
             expect(result.text).to be_empty
           end
         end
       end
 
       context "via Cloudflare response headers" do
-        it "returns captcha status when server is cloudflare and status is not 200" do
+        it "returns captcha status for a Cloudflare challenge marker on a blocked response" do
           stub_request(:get, target_url)
-            .to_return(status: 502, headers: { "Server" => "cloudflare" }, body: "Error")
+            .to_return(status: 502, headers: { "Server" => "cloudflare" }, body: "cf-chl-xyz challenge")
 
           result = fetch
           expect(result).to be_captcha_detected
@@ -136,12 +137,12 @@ RSpec.describe Results::PageFetcher, type: :service do
       end
 
       context "via body text indicator matching" do
-        it "detects captcha indicators case-insensitively using CAPTCHA_REGEX" do
+        it "does not flag generic human-verification text without Cloudflare evidence" do
           stub_request(:get, target_url)
             .to_return(status: 200, body: "<html><body>Please Verify You Are A Human</body></html>")
 
           result = fetch
-          expect(result).to be_captcha_detected
+          expect(result).not_to be_captcha_detected
         end
       end
 

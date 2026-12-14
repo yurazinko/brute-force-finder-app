@@ -12,9 +12,6 @@ module Results
       def failed? = quality == :failed
     end
 
-    MIN_WORD_COUNT = 8
-    MIN_TEXT_LENGTH = 60
-
     def self.call(html, url: nil)
       new(html, url: url).call
     end
@@ -61,7 +58,7 @@ module Results
 
     def build_nokodown_extraction(extracted)
       text = normalize_text(extracted.markdown)
-      return unless substantial_content?(text)
+      return if text.blank?
 
       Extraction.new(text: text, quality: :primary, mode: extracted.mode.to_s.downcase.to_sym, source: :nokodown)
     end
@@ -75,23 +72,26 @@ module Results
       return if extracted_text.blank?
 
       text = normalize_text(extracted_text)
-      return unless substantial_content?(text)
+      return if text.blank?
 
       Extraction.new(text: text, quality: :degraded, mode: :semantic_fallback, source: :semantic_fallback)
     end
 
-    def substantial_content?(text)
-      text.length >= MIN_TEXT_LENGTH && text.split.length >= MIN_WORD_COUNT
-    end
-
+    # Strip Markdown delimiters only in syntactic positions. Characters that
+    # are meaningful inside identifiers (`C#`, `id_rsa`, `api_key`, hashtags)
+    # must survive extraction so the same keyword matcher can find them.
     def normalize_text(value)
-      value.to_s
-           .gsub(/!\[[^\]]*\]\([^)]*\)/, " ")
-           .gsub(/\[([^\]]+)\]\([^)]*\)/, '\1')
-           .gsub(/[\#>*_`~]/, " ")
-           .gsub(/[\s\u00a0]+/, " ")
-           .strip
-           .downcase
+      text = value.to_s
+                  .gsub(/!\[[^\]]*\]\([^)]*\)/, " ")
+                  .gsub(/\[([^\]]+)\]\([^)]*\)/, '\1')
+                  .gsub(/^\s{0,3}\#{1,6}\s+/, " ")
+                  .gsub(/^\s{0,3}>\s?/, " ")
+                  .gsub(/^\s{0,3}(?:[-+*]|\d+[.)])\s+/, " ")
+                  .delete("`")
+                  .gsub(/[\s\u00a0]+/, " ")
+                  .strip
+
+      KeywordMatcher.normalize(text)
     end
 
     def failed_extraction

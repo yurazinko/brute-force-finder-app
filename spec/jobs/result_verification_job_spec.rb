@@ -35,10 +35,9 @@ RSpec.describe Results::VerificationJob, type: :job do
   end
 
   before do
-    allow(Results::DorkParser).to receive(:parse_groups).and_return([%w[ruby], %w[rails]])
+    allow(Results::DomainThrottle).to receive(:acquire?).and_return(true)
     allow(Results::StreamingPageFetcher).to receive(:fetch_and_match).and_return(fetch_result)
     allow(Results::RelevanceRanker).to receive(:call).and_return(rank_result)
-    allow(Rails.cache).to receive(:write).and_return(true)
     allow(SearchCampaigns::LifecycleNotifier).to receive(:broadcast_result_update)
   end
 
@@ -84,13 +83,13 @@ RSpec.describe Results::VerificationJob, type: :job do
 
     context "when domain is throttled" do
       before do
-        allow(Rails.cache).to receive(:write)
-          .with("domain_throttle:example.com", true, nx: true, expires_in: 3.seconds)
-          .and_return(false)
+        allow(Results::DomainThrottle).to receive(:acquire?).with("example.com").and_return(false)
       end
 
       it "reschedules the job using perform_in with jitter and does not fetch the page" do
-        expect(described_class).to receive(:perform_in).with(be_between(3.seconds, 6.seconds), result.id)
+        expect(described_class).to receive(:perform_in).with(
+          be_between(3.seconds, 6.seconds), result.id, nil, 0
+        )
         expect(Results::StreamingPageFetcher).not_to receive(:fetch_and_match)
 
         described_class.new.perform(result.id)
@@ -104,7 +103,8 @@ RSpec.describe Results::VerificationJob, type: :job do
           fetch_result.text,
           [%w[ruby], %w[rails]],
           result.url,
-          strict_mode: true
+          strict_mode: true,
+          excluded_terms: []
         ).and_return(rank_result)
 
         described_class.new.perform(result.id)
@@ -120,10 +120,8 @@ RSpec.describe Results::VerificationJob, type: :job do
         expect(SearchCampaigns::LifecycleNotifier).to have_received(:broadcast_result_update).with(result)
       end
 
-      it "attempts to acquire domain throttle lock atomically at the start" do
-        expect(Rails.cache).to receive(:write)
-          .with("domain_throttle:example.com", true, nx: true, expires_in: 3.seconds)
-          .and_call_original
+      it "acquires the per-domain Redis throttle before fetching" do
+        expect(Results::DomainThrottle).to receive(:acquire?).with("example.com").and_return(true)
 
         described_class.new.perform(result.id)
       end
@@ -143,8 +141,8 @@ RSpec.describe Results::VerificationJob, type: :job do
         described_class.new.perform(result.id)
         result.reload
 
-        expect(result.verification_status).to eq("unverified_error")
-        expect(result.relevance_score).to eq(55)
+        expect(result.verification_status).to eq("mismatch")
+        expect(result.relevance_score).to eq(50)
         expect(result.matched_keywords).to eq(["ruby"])
       end
     end
@@ -169,7 +167,7 @@ RSpec.describe Results::VerificationJob, type: :job do
         described_class.new.perform(result.id)
         result.reload
 
-        expect(result.verification_status).to eq("unverified_error")
+        expect(result.verification_status).to eq("unverified_degraded")
         expect(result.relevance_score).to eq(74)
         expect(result.matched_keywords).to contain_exactly("rails", "remote")
       end
@@ -179,16 +177,16 @@ RSpec.describe Results::VerificationJob, type: :job do
           Results::RelevanceRanker::RankResult,
           relevance_score: 50,
           matched_keywords: ["rails"],
-          verification_status: "pending"
+          verification_status: "mismatch"
         )
         allow(Results::RelevanceRanker).to receive(:call).and_return(partial_rank)
-        original_score = result.relevance_score
+        result.relevance_score
 
         described_class.new.perform(result.id)
         result.reload
 
-        expect(result.verification_status).to eq("unverified_error")
-        expect(result.relevance_score).to eq([original_score - 25, 74].min)
+        expect(result.verification_status).to eq("mismatch")
+        expect(result.relevance_score).to eq(50)
         expect(result.matched_keywords).to eq(["rails"])
       end
     end
@@ -204,13 +202,13 @@ RSpec.describe Results::VerificationJob, type: :job do
       end
 
       it "marks the result unverified and applies the fallback penalty without inventing matches" do
-        original_score = result.relevance_score
+        result.relevance_score
 
         described_class.new.perform(result.id)
         result.reload
 
-        expect(result.verification_status).to eq("unverified_error")
-        expect(result.relevance_score).to eq([original_score - 25, 74].min)
+        expect(result.verification_status).to eq("unverified_degraded")
+        expect(result.relevance_score).to eq(0)
         expect(result.matched_keywords).to be_empty
       end
     end
@@ -219,14 +217,14 @@ RSpec.describe Results::VerificationJob, type: :job do
       let(:fetch_result) do
         instance_double(
           Results::PageFetcher::FetchResult,
-          status: :error,
+          status: :captcha,
           text: "",
           captcha_detected?: true
         )
       end
 
       it "marks the result unverified, removes preview matches and applies the CAPTCHA floor for a candidate" do
-        described_class.new.perform(result.id)
+        described_class.new.perform(result.id, nil, described_class::MAX_FETCH_ATTEMPTS)
         result.reload
 
         expect(result.verification_status).to eq("unverified_captcha")
@@ -235,11 +233,11 @@ RSpec.describe Results::VerificationJob, type: :job do
       end
 
       it "does not boost a result when the primary group did not match" do
-        result.update!(matched_keywords: ["rails"], relevance_score: -100)
+        result.update!(matched_keywords: ["rails"], relevance_score: 0)
 
-        described_class.new.perform(result.id)
+        described_class.new.perform(result.id, nil, described_class::MAX_FETCH_ATTEMPTS)
 
-        expect(result.reload.relevance_score).to eq(-125)
+        expect(result.reload.relevance_score).to eq(0)
         expect(result.reload.matched_keywords).to be_empty
       end
 
@@ -247,7 +245,7 @@ RSpec.describe Results::VerificationJob, type: :job do
         search.update!(relevance_mode: "balanced")
         result.update!(matched_keywords: ["ruby"], relevance_score: 0)
 
-        described_class.new.perform(result.id)
+        described_class.new.perform(result.id, nil, described_class::MAX_FETCH_ATTEMPTS)
 
         expect(result.reload.relevance_score).to eq(0)
         expect(result.reload.matched_keywords).to be_empty
@@ -257,7 +255,7 @@ RSpec.describe Results::VerificationJob, type: :job do
         search.update!(relevance_mode: "balanced")
         result.update!(matched_keywords: %w[ruby rails], relevance_score: 10)
 
-        described_class.new.perform(result.id)
+        described_class.new.perform(result.id, nil, described_class::MAX_FETCH_ATTEMPTS)
 
         expect(result.reload.relevance_score).to eq(Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR)
         expect(result.reload.matched_keywords).to be_empty
@@ -275,12 +273,12 @@ RSpec.describe Results::VerificationJob, type: :job do
       end
 
       it "penalizes an unverified preview candidate and removes its provisional matches" do
-        original_score = result.relevance_score
-        described_class.new.perform(result.id)
+        result.relevance_score
+        described_class.new.perform(result.id, nil, described_class::MAX_FETCH_ATTEMPTS)
         result.reload
 
         expect(result.verification_status).to eq("unverified_error")
-        expect(result.relevance_score).to eq([original_score - 25, 74].min)
+        expect(result.relevance_score).to eq(0)
         expect(result.matched_keywords).to be_empty
       end
     end

@@ -24,7 +24,8 @@ RSpec.describe Results::ResultFilter, type: :service do
       relevance_score: 100,
       matched_keywords: %w[ruby developer],
       verification_status: "verified",
-      valid?: true
+      valid?: true,
+      primary_group_missing: false
     )
   end
 
@@ -62,14 +63,17 @@ RSpec.describe Results::ResultFilter, type: :service do
 
     context "when URL and domain match target" do
       before do
-        allow(Results::DorkParser).to receive(:parse_groups).with(prompt.full_query_text).and_return([%w[ruby]])
+        allow(Results::DorkParser).to receive(:parse).with(prompt.full_query_text).and_return(
+          Results::DorkParser::Query.new(groups: [%w[ruby]])
+        )
       end
 
       it "uses only title and URL signals to retain a pending candidate for full-page verification" do
-        expected_candidate_text = "Senior Developer https://example.com/jobs/dev?jk=c632099926f119ae&src=search"
+        expected_candidate_text = "Senior Developer /jobs/dev"
 
         expect(Results::RelevanceRanker).to receive(:call)
-          .with(valid_result, expected_candidate_text, [%w[ruby]], valid_result["url"], strict_mode: false)
+          .with(valid_result, expected_candidate_text, [%w[ruby]], valid_result["url"],
+                excluded_terms: [], strict_mode: false)
           .and_return(rank_result)
 
         expect(subject.valid?).to be true
@@ -90,10 +94,10 @@ RSpec.describe Results::ResultFilter, type: :service do
 
         expect(Results::RelevanceRanker).to receive(:call).with(
           preview_only,
-          "Generic search result #{preview_only.fetch('url')}",
+          "Generic search result /jobs/dev",
           [%w[ruby]],
           preview_only.fetch("url"),
-          strict_mode: false
+          excluded_terms: [], strict_mode: false
         ).and_call_original
 
         expect(filter.valid?).to be(true)
@@ -119,8 +123,9 @@ RSpec.describe Results::ResultFilter, type: :service do
       end
 
       it "uses a partial preview match only to enqueue verification without exposing matched terms" do
-        allow(Results::DorkParser).to receive(:parse_groups).with(prompt.full_query_text)
-                                                            .and_return([%w[ruby], %w[developer], %w[remote]])
+        allow(Results::DorkParser).to receive(:parse).with(prompt.full_query_text).and_return(
+          Results::DorkParser::Query.new(groups: [%w[ruby], %w[developer], %w[remote]])
+        )
         preview_only = valid_result.merge(
           "title" => "Generic result",
           "content" => "Developer mention in a search result preview"
@@ -153,7 +158,8 @@ RSpec.describe Results::ResultFilter, type: :service do
             relevance_score: 0,
             matched_keywords: [],
             verification_status: "pending",
-            valid?: false
+            valid?: false,
+            primary_group_missing: true
           )
         end
 
@@ -180,7 +186,9 @@ RSpec.describe Results::ResultFilter, type: :service do
       subject { described_class.new(valid_result, indeed_prompt, search) }
 
       before do
-        allow(Results::DorkParser).to receive(:parse_groups).with(indeed_prompt.full_query_text).and_return([%w[ruby]])
+        allow(Results::DorkParser).to receive(:parse).with(indeed_prompt.full_query_text).and_return(
+          Results::DorkParser::Query.new(groups: [%w[ruby]])
+        )
       end
 
       it "successfully validates regional subdomain URLs with parameters" do

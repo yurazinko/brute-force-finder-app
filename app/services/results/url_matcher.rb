@@ -17,14 +17,45 @@ module Results
     def self.match_pattern?(path, pattern_str)
       return false if path.blank? || pattern_str.blank?
 
-      escaped_pattern = Regexp.escape(pattern_str)
+      normalized_path = normalize_path(path)
+      normalized_pattern = normalize_path(pattern_str)
+      regex = wildcard_regex(normalized_pattern)
 
-      regex_str = escaped_pattern.gsub("\\*", ".*")
-
-      path.match?(/\A#{regex_str}\z/)
+      normalized_path.match?(regex)
     rescue RegexpError
       false
     end
+
+    def self.normalize_path(path)
+      value = path.to_s.downcase
+      value = "/#{value}" unless value.start_with?("/")
+      value == "/" ? value : value.sub(%r{/+\z}, "")
+    end
+
+    def self.wildcard_regex(pattern)
+      body = expand_deep_wildcards(pattern.delete_prefix("/"))
+      Regexp.new("\\A/#{escape_wildcards(body)}\\z", Regexp::IGNORECASE)
+    end
+
+    def self.expand_deep_wildcards(body)
+      return "__DEEP_ANY__" if body == "**"
+      return "#{body.delete_suffix('/**')}__DEEP_SUFFIX__" if body.end_with?("/**")
+
+      body.gsub("/**/", "__DEEP_MIDDLE__")
+          .gsub("**/", "__DEEP_PREFIX__")
+          .gsub("**", "__DEEP_ANY__")
+    end
+    private_class_method :expand_deep_wildcards
+
+    def self.escape_wildcards(body)
+      Regexp.escape(body)
+            .gsub("__DEEP_PREFIX__", "(?:[^/]+/)*")
+            .gsub("__DEEP_MIDDLE__", "(?:/[^/]+)*/")
+            .gsub("__DEEP_SUFFIX__", "(?:/[^/]+)*")
+            .gsub("__DEEP_ANY__", "(?:[^/]+(?:/[^/]+)*)?")
+            .gsub("\\*", "[^/]*")
+    end
+    private_class_method :escape_wildcards
 
     def initialize(url, target)
       @url = url
@@ -37,11 +68,12 @@ module Results
 
       target_domain = self.class.clean_domain(@target.domain, @www_prefix)
 
-      uri = URI.parse(@url)
-      result_host = uri.host&.downcase&.sub(@www_prefix, "")
+      uri = Addressable::URI.parse(@url.to_s)
+      return false if uri.nil? || uri.host.blank?
 
+      result_host = uri.host.downcase.delete_prefix(@www_prefix)
       host_matches?(result_host, target_domain)
-    rescue URI::InvalidURIError
+    rescue Addressable::URI::InvalidURIError, URI::InvalidURIError
       false
     end
 
@@ -50,18 +82,18 @@ module Results
 
       return true if active_sorted_patterns.empty?
 
-      uri = URI.parse(@url)
+      uri = Addressable::URI.parse(@url)
       path_matches?(uri.path)
-    rescue URI::InvalidURIError
+    rescue Addressable::URI::InvalidURIError, URI::InvalidURIError
       false
     end
 
     def matched_pattern
       return nil unless domain_matches?
 
-      uri = URI.parse(@url)
+      uri = Addressable::URI.parse(@url)
       find_matching_pattern(uri.path)
-    rescue URI::InvalidURIError
+    rescue Addressable::URI::InvalidURIError, URI::InvalidURIError
       nil
     end
 
@@ -70,7 +102,7 @@ module Results
     end
 
     def self.clean_domain(domain, www_prefix = Utils::UrlNormalizer::WWW_PREFIX)
-      domain.to_s.sub(%r{\Ahttps?://}, "").downcase.sub(www_prefix, "").delete_suffix("/")
+      domain.to_s.sub(%r{\Ahttps?://}, "").downcase.delete_prefix(www_prefix).delete_suffix("/")
     end
 
     private
@@ -84,14 +116,14 @@ module Results
     def path_matches?(result_path)
       return true if active_sorted_patterns.empty?
 
-      clean_result_path = result_path.to_s
+      clean_result_path = self.class.normalize_path(result_path)
       active_sorted_patterns.any? { |pattern| self.class.match_pattern?(clean_result_path, pattern.path_pattern) }
     end
 
     def find_matching_pattern(result_path)
       return nil if active_sorted_patterns.empty?
 
-      clean_result_path = result_path.to_s
+      clean_result_path = self.class.normalize_path(result_path)
       active_sorted_patterns.find { |pattern| self.class.match_pattern?(clean_result_path, pattern.path_pattern) }
     end
 

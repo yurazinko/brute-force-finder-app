@@ -23,6 +23,12 @@ module Targets
     def call # rubocop:disable Metrics/MethodLength
       category_condition = @category_ids.present? ? "AND targets.category_id IN (:category_ids)" : ""
 
+      relevant_result_exists = Result.relevant
+                                     .where("results.target_id = targets.id")
+                                     .where(created_at: @since..Time.current)
+                                     .select("1")
+                                     .to_sql
+
       sql = <<~SQL.squish
         SELECT
           targets.*,
@@ -42,17 +48,7 @@ module Targets
               AND prompts.status <> 'pending'
               AND prompts.created_at >= :since
           )
-          AND NOT EXISTS (
-            SELECT 1
-            FROM results
-            INNER JOIN searches ON searches.id = results.search_id
-            WHERE results.target_id = targets.id
-              AND results.created_at >= :since
-              AND (
-                (searches.relevance_mode = 'strict' AND results.relevance_score >= 100)
-                OR (searches.relevance_mode = 'balanced' AND results.relevance_score > 0)
-              )
-          )
+          AND NOT EXISTS (#{relevant_result_exists})
         ORDER BY prompts_count DESC
         LIMIT :limit
       SQL

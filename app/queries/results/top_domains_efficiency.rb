@@ -12,9 +12,8 @@ module Results
     end
 
     def call
-      Result.joins(:target, :search)
+      Result.relevant.joins(:target)
             .where(created_at: @since..Time.current)
-            .where(relevance_condition)
             .group("targets.id", "targets.domain")
             .order(Arel.sql("SUM(results.relevance_score) DESC, COUNT(*) DESC, AVG(results.relevance_score) DESC"))
             .limit(@limit)
@@ -29,13 +28,6 @@ module Results
     end
 
     private
-
-    def relevance_condition
-      max_score = RelevanceRanker::MAX_SCORE_WITHOUT_CAPTCHA
-
-      "(searches.relevance_mode = 'strict' AND results.relevance_score >= #{max_score}) " \
-        "OR (searches.relevance_mode = 'balanced' AND results.relevance_score > 0)"
-    end
 
     def map_efficiency_row(row)
       {

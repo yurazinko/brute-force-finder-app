@@ -23,7 +23,7 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
   end
 
   describe ".call" do
-    it "subtracts exactly 25 points from a non-capped strict-mode score" do
+    it "subtracts exactly 25 points from a non-capped strict-mode page score" do
       rank = instance_double(
         Results::RelevanceRanker::RankResult,
         relevance_score: 80,
@@ -40,7 +40,7 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
       )
 
       expect(attributes).to include(
-        verification_status: "unverified_error",
+        verification_status: "unverified_degraded",
         relevance_score: 55,
         matched_keywords: %w[rails remote]
       )
@@ -59,12 +59,12 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
       expect(attributes[:relevance_score]).to eq(74)
     end
 
-    it "keeps only partial matches from recovered page content and subtracts 25 from the existing score" do
+    it "returns a page-derived mismatch score rather than a network error" do
       partial_rank = instance_double(
         Results::RelevanceRanker::RankResult,
         relevance_score: 50,
         matched_keywords: ["rails"],
-        verification_status: "pending"
+        verification_status: "mismatch"
       )
       allow(Results::RelevanceRanker).to receive(:call).and_return(partial_rank)
 
@@ -75,11 +75,11 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
         strict_mode: true
       )
 
-      expect(attributes).to include(verification_status: "unverified_error", relevance_score: 65)
+      expect(attributes).to include(verification_status: "mismatch", relevance_score: 50)
       expect(attributes[:matched_keywords]).to eq(["rails"])
     end
 
-    it "caps balanced-mode degraded results at zero so they remain in the less-relevant feed" do
+    it "caps balanced-mode degraded results at zero" do
       allow(Results::RelevanceRanker).to receive(:call).and_return(rank_result)
 
       attributes = described_class.call(
@@ -92,9 +92,7 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
       expect(attributes[:relevance_score]).to eq(0)
     end
 
-    it "applies the penalty even when neither the gem nor semantic fallback can extract content" do
-      expect(Results::RelevanceRanker).not_to receive(:call)
-
+    it "does not inherit a title/URL score when extraction returns no content" do
       attributes = described_class.call(
         result,
         text: "",
@@ -103,30 +101,23 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
       )
 
       expect(attributes).to eq(
-        verification_status: "unverified_error",
-        relevance_score: 65,
+        verification_status: "unverified_degraded",
+        relevance_score: 0,
         matched_keywords: []
       )
     end
 
-    it "keeps a balanced-mode result at zero when page extraction returned no content" do
-      balanced_result = double(
-        "result",
-        url: "https://example.com/jobs/1",
-        relevance_score: 0,
-        matched_keywords: ["ruby"],
-        verification_status: "pending"
-      )
-
+    it "rejects excluded terms even when the page extraction is degraded" do
       attributes = described_class.call(
-        balanced_result,
-        text: "",
+        result,
+        text: "Ruby and Rails experience, but also mentions Django",
         keyword_groups: keyword_groups,
-        strict_mode: false
+        strict_mode: true,
+        excluded_terms: ["django"]
       )
 
       expect(attributes).to eq(
-        verification_status: "unverified_error",
+        verification_status: "mismatch",
         relevance_score: 0,
         matched_keywords: []
       )
@@ -149,8 +140,8 @@ RSpec.describe Results::UnverifiedPageScorer, type: :service do
       )
 
       expect(attributes).to eq(
-        verification_status: "unverified_error",
-        relevance_score: 65,
+        verification_status: "unverified_degraded",
+        relevance_score: 0,
         matched_keywords: []
       )
     end

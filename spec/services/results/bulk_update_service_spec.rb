@@ -6,9 +6,18 @@ RSpec.describe Results::BulkUpdateService, type: :service do
   let(:user) { create(:user) }
   let(:search) { create(:search, user: user) }
 
-  let!(:result1) { create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 150) }
-  let!(:result2) { create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 120) }
-  let!(:result3) { create(:result, search: search, status: "unread", acknowledged: false, relevance_score: 50) }
+  let!(:result1) do
+    create(:result, search: search, status: "unread", acknowledged: false,
+                    relevance_score: 150, verification_status: "verified")
+  end
+  let!(:result2) do
+    create(:result, search: search, status: "unread", acknowledged: false,
+                    relevance_score: 120, verification_status: "verified")
+  end
+  let!(:result3) do
+    create(:result, search: search, status: "unread", acknowledged: false,
+                    relevance_score: 50, verification_status: "verified")
+  end
 
   let(:filter_options) { { status: "unread" } }
 

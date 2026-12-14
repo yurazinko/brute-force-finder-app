@@ -80,7 +80,7 @@ RSpec.describe Results::DataTransformer, type: :model do
 
         expect(first_record).to include(
           search_id: search_id,
-          url: "https://example.com/ruby-page-one",
+          url: "https://www.example.com/ruby-page-one?utm_source=twitter",
           title: "Ruby Exact Match",
           content: "Ruby Text 1"
         )
@@ -197,7 +197,7 @@ RSpec.describe Results::DataTransformer, type: :model do
 
       it "preserves query parameters only for allowed domains configured on targets" do
         urls = processed_records.pluck(:url)
-        expect(urls).to include("https://example.com/p")
+        expect(urls).to include("https://example.com/p?q=1")
         expect(urls).to include("https://query.com/p?q=2")
       end
     end
@@ -217,8 +217,9 @@ RSpec.describe Results::DataTransformer, type: :model do
 
       it "generates unique url_hashes for each job on regional subdomains" do
         hashes = processed_records.pluck(:url_hash)
-        expect(hashes.first).to eq(Utils::UrlNormalizer.hash("https://pl.indeed.com/viewjob?jk=c632099926f119ae"))
-        expect(hashes.last).to eq(Utils::UrlNormalizer.hash("https://ca.indeed.com/viewjob?jk=a111222333b4455c"))
+        allow_query = { "indeed.com" => true }
+        expect(hashes.first).to eq(Utils::UrlNormalizer.hash("https://pl.indeed.com/viewjob?jk=c632099926f119ae", target_configs: allow_query))
+        expect(hashes.last).to eq(Utils::UrlNormalizer.hash("https://ca.indeed.com/viewjob?jk=a111222333b4455c", target_configs: allow_query))
         expect(hashes.first).not_to eq(hashes.last)
       end
     end

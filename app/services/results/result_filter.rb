@@ -10,7 +10,8 @@ module Results
       @target = prompt&.target
       @search = search || (prompt.search if prompt.respond_to?(:search))
       @url = @result[:url]
-      @keyword_groups = DorkParser.parse_groups(prompt&.full_query_text)
+      @parsed_query = DorkParser.parse(prompt&.full_query_text)
+      @keyword_groups = @parsed_query.groups
       @rank_result = nil
       @matched_pattern = nil
       @candidate_source = nil
@@ -26,7 +27,11 @@ module Results
     private
 
     def valid_target_url?
-      @url.present? && target_matches?
+      @url.present? && target_matches? && !excluded_site?
+    end
+
+    def excluded_site?
+      ExcludedSiteMatcher.matches?(@url, @parsed_query.excluded_sites)
     end
 
     def title_or_url_candidate?
@@ -35,6 +40,7 @@ module Results
         title_and_url_text,
         @keyword_groups,
         @url,
+        excluded_terms: @parsed_query.excluded_terms,
         **ranker_options
       )
       @rank_result = pending_candidate_rank(candidate_rank)
@@ -73,11 +79,19 @@ module Results
     # provisional signals, but the result is still marked pending until the
     # fetched page's extracted main content is checked.
     def title_and_url_text
-      [@result[:title], @url].compact.join(" ")
+      [@result[:title], url_path].compact.join(" ")
+    end
+
+    def url_path
+      Addressable::URI.parse(@url.to_s).path
+    rescue Addressable::URI::InvalidURIError
+      nil
     end
 
     def preview_hint?
-      PreviewCandidateDetector.call(@result[:content], @keyword_groups)
+      PreviewCandidateDetector.call(
+        @result[:content], @keyword_groups, excluded_terms: @parsed_query.excluded_terms
+      )
     end
 
     def pending_candidate_rank(candidate_rank)
@@ -87,7 +101,8 @@ module Results
         relevance_score: candidate_rank.relevance_score,
         matched_keywords: candidate_rank.matched_keywords,
         verification_status: "pending",
-        valid?: candidate_rank.valid?
+        valid?: candidate_rank.valid?,
+        primary_group_missing: candidate_rank.primary_group_missing
       )
     end
 

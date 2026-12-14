@@ -7,6 +7,7 @@ module Results
       :matched_keywords,
       :verification_status,
       :valid?,
+      :primary_group_missing,
       keyword_init: true
     )
 
@@ -15,14 +16,14 @@ module Results
     CAPTCHA_SCORE_FLOOR = 25
     MAX_SCORE_WITHOUT_CAPTCHA = MAX_SCORE - CAPTCHA_SCORE_FLOOR
 
-    def self.call(result, text, keyword_groups, url, strict_mode: nil)
-      new(result, text, keyword_groups, url, strict_mode: strict_mode).call
+    def self.call(result, text, keyword_groups, url, **)
+      new(result, text, keyword_groups, url, **).call
     end
 
     def self.matched_group_flags(matched_keywords, keyword_groups)
-      normalized_matches = Array(matched_keywords).map { |keyword| normalize_keyword(keyword) }
+      normalized_matches = Array(matched_keywords).map { |keyword| KeywordMatcher.normalize(keyword) }
       Array(keyword_groups).map do |group|
-        Array(group).any? { |keyword| normalized_matches.include?(normalize_keyword(keyword)) }
+        Array(group).any? { |keyword| normalized_matches.include?(KeywordMatcher.normalize(keyword)) }
       end
     end
 
@@ -30,9 +31,6 @@ module Results
       matched_group_flags(matched_keywords, keyword_groups).first == true
     end
 
-    # A CAPTCHA blocks full-page verification. Keep a score floor only when the
-    # result has at least the primary signal; in balanced mode it must also have
-    # one later-group signal so the exception cannot bypass that mode's rule.
     def self.captcha_candidate?(matched_keywords, keyword_groups, strict_mode:)
       groups = Array(keyword_groups)
       flags = matched_group_flags(matched_keywords, groups)
@@ -41,24 +39,20 @@ module Results
       strict_mode || groups.one? || flags.drop(1).any?
     end
 
-    def self.normalize_keyword(keyword)
-      keyword.to_s.downcase
-    end
-    private_class_method :normalize_keyword
-
-    def initialize(result, text, keyword_groups, url, strict_mode: nil)
+    def initialize(result, text, keyword_groups, url, **options)
       @result = result
       @text = text.to_s
       @keyword_groups = parse_keyword_groups(keyword_groups)
+      @excluded_terms = Array(options[:excluded_terms]).dup
+      @excluded_terms.map!(&:to_s)
+      @excluded_terms.reject!(&:blank?)
       @url = url
-      @explicit_strict_mode = strict_mode
+      @explicit_strict_mode = options[:strict_mode]
     end
 
     def call
-      return empty_rank if @keyword_groups.empty?
-
       evaluation = evaluate_text(@text)
-      status = evaluation[:all_matched] ? "verified" : "pending"
+      status = verification_status_for(evaluation)
 
       build_rank(evaluation, status)
     end
@@ -67,29 +61,19 @@ module Results
 
     def parse_keyword_groups(keyword_groups)
       groups = Array(keyword_groups).map do |group|
-        g = Array(group).compact
-        g.map!(&:to_s)
-        g
+        terms = Array(group).compact
+        terms.map!(&:to_s)
+        terms.reject!(&:blank?)
+        terms
       end
       groups.reject!(&:empty?)
       groups
     end
 
-    def empty_rank
-      RankResult.new(
-        relevance_score: 0,
-        matched_keywords: [],
-        verification_status: "verified",
-        valid?: true
-      )
-    end
-
     def evaluate_text(text)
-      downcased_text = text.downcase
-      group_matches = @keyword_groups.map do |group|
-        group.find { |keyword| downcased_text.include?(keyword.downcase) }
-      end
+      group_matches = @keyword_groups.map { |group| KeywordMatcher.first_match(text, group) }
       group_flags = group_matches.map(&:present?)
+      excluded_matches = @excluded_terms.select { |term| KeywordMatcher.include?(text, term) }
 
       {
         matched_keywords: group_matches.compact,
@@ -97,32 +81,63 @@ module Results
         matched_groups_count: group_flags.count(true),
         first_group_matched: group_flags.first == true,
         subsequent_group_matched: group_flags.drop(1).any?,
-        all_matched: group_flags.all?
+        all_matched: group_flags.all? && group_flags.any?,
+        excluded_matches: excluded_matches
       }
+    end
+
+    def verification_status_for(evaluation)
+      return "mismatch" if evaluation[:excluded_matches].any?
+      return "pending" if @keyword_groups.empty?
+
+      required_groups_matched?(evaluation) ? "verified" : "mismatch"
+    end
+
+    def required_groups_matched?(evaluation)
+      flags = evaluation[:group_flags]
+      return false if flags.empty?
+      return flags.all? if strict_mode?
+
+      evaluation[:first_group_matched] &&
+        (@keyword_groups.one? || evaluation[:subsequent_group_matched])
     end
 
     def build_rank(evaluation, status)
       RankResult.new(
         relevance_score: calculate_score(evaluation),
-        matched_keywords: evaluation[:matched_keywords],
+        matched_keywords: evaluation[:excluded_matches].any? ? [] : evaluation[:matched_keywords],
         verification_status: status,
-        valid?: evaluate_validity(evaluation, status)
+        valid?: evaluate_validity(evaluation),
+        primary_group_missing: @keyword_groups.any? && !evaluation[:first_group_matched]
       )
     end
 
     def calculate_score(evaluation)
-      total_groups = @keyword_groups.size.to_f
-      score = (evaluation[:matched_groups_count].fdiv(total_groups) * MAX_SCORE).round
-      score -= FIRST_GROUP_PENALTY unless evaluation[:first_group_matched]
+      return 0 if no_positive_score?(evaluation)
 
-      # In balanced mode a primary-only match is retained for page verification,
-      # but must not enter the normal (> 0) inbox before a later group matches.
-      if !strict_mode? && evaluation[:first_group_matched] &&
-         @keyword_groups.size > 1 && !evaluation[:subsequent_group_matched]
-        score = 0
-      end
+      score = matched_group_score(evaluation)
+      score = apply_primary_group_penalty(score, evaluation)
+      apply_balanced_mode_floor(score, evaluation).clamp(0, MAX_SCORE)
+    end
 
-      score
+    def no_positive_score?(evaluation)
+      @keyword_groups.empty? || evaluation[:excluded_matches].any?
+    end
+
+    def matched_group_score(evaluation)
+      matched_ratio = evaluation[:matched_groups_count].fdiv(@keyword_groups.size)
+      (matched_ratio * MAX_SCORE).round
+    end
+
+    def apply_primary_group_penalty(score, evaluation)
+      evaluation[:first_group_matched] ? score : score - FIRST_GROUP_PENALTY
+    end
+
+    def apply_balanced_mode_floor(score, evaluation)
+      return score if strict_mode? || @keyword_groups.one?
+      return score if evaluation[:first_group_matched] && evaluation[:subsequent_group_matched]
+
+      0
     end
 
     def strict_mode?
@@ -131,13 +146,11 @@ module Results
       @result.respond_to?(:search) && @result.search.respond_to?(:strict_mode?) && @result.search.strict_mode?
     end
 
-    def evaluate_validity(evaluation, _status)
+    def evaluate_validity(evaluation)
+      return false if evaluation[:excluded_matches].any?
       return true if @keyword_groups.empty?
 
-      # Persist partial matches so the verification job can inspect the full
-      # page. The selected threshold controls which scores enter the normal
-      # inbox; it must not prevent the less-relevant feed from seeing them.
-      evaluation[:matched_groups_count].positive? || evaluation[:all_matched]
+      evaluation[:matched_groups_count].positive?
     end
   end
 end
