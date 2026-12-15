@@ -3,6 +3,7 @@
 require "rails_helper"
 require_relative "../support/capybara_cuprite"
 require_relative "../support/system_test_helpers"
+require "sidekiq/testing"
 
 RSpec.describe "Results", type: :system do
   let!(:user) { create_system_user }
@@ -12,7 +13,11 @@ RSpec.describe "Results", type: :system do
   end
   let!(:target) { search.targets.first }
 
-  before { sign_in_through_ui(user) }
+  before do
+    Sidekiq::Testing.fake!
+    Results::VerificationJob.jobs.clear
+    sign_in_through_ui(user)
+  end
 
   it "reveals below-threshold results through Turbo Streams without hiding the appended cards" do
     search.update!(relevance_mode: "strict")
@@ -54,6 +59,42 @@ RSpec.describe "Results", type: :system do
     expect(page).to have_css("#result_#{high_result.id}", text: "High relevance result")
     expect(page).to have_css("#counter_unread", text: "2")
     expect(page).not_to have_link("Show results below this threshold")
+  end
+
+  it "verifies a campaign result through the real fetcher and background job" do
+    result = create_system_result(
+      search: search,
+      target: target,
+      title: "Pending Ruby developer result",
+      relevance_score: 0,
+      matched_keywords: [],
+      verification_status: "pending"
+    )
+
+    visit search_path(search, show_less_relevant: true)
+    expect(page).to have_css("#result_#{result.id}")
+
+    stub_request(:get, result.url).to_return(
+      status: 200,
+      headers: { "Content-Type" => "text/html; charset=utf-8" },
+      body: "<html><body><main><article><h1>Ruby developer role</h1>" \
+            "<p>Build Ruby applications and maintain developer tooling for a distributed engineering team.</p>" \
+            "<p>Own production services, deployment workflows, monitoring and technical documentation.</p>" \
+            "</article></main></body></html>"
+    )
+
+    expect do
+      Results::VerificationJob.perform_async(result.id, user.id)
+    end.to change(Results::VerificationJob.jobs, :size).by(1)
+
+    payload = perform_next_sidekiq_job(Results::VerificationJob, queue: "verifications")
+
+    expect(payload.fetch("rls_user_id")).to eq(user.id)
+    expect(result.reload).to have_attributes(
+      verification_status: "verified",
+      matched_keywords: contain_exactly("ruby", "developer")
+    )
+    expect(stub_request(:get, result.url)).to have_been_requested.once
   end
 
   it "updates campaign counters over the live Turbo Stream when verification changes relevance" do

@@ -13,6 +13,8 @@ module System
     sidekiq_options queue: :default, retry: 0
 
     PROJECT_NAME = ENV.fetch("COMPOSE_PROJECT_NAME", "brute-force-finder-app")
+    HEALTH_CHECK_MAX_ATTEMPTS = 30
+    HEALTH_CHECK_INTERVAL = 15
 
     def perform
       pull_latest_image
@@ -85,10 +87,8 @@ module System
     end
 
     def wait_for_healthy_status(container_name) # rubocop:disable Metrics/MethodLength
-      max_attempts = 30
-
-      max_attempts.times do
-        sleep 15
+      HEALTH_CHECK_MAX_ATTEMPTS.times do
+        sleep HEALTH_CHECK_INTERVAL
 
         state_status = capture_cmd("docker", "inspect", "--format", "{{.State.Status}}", container_name).strip
         health_status = capture_cmd(

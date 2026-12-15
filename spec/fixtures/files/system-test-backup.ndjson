@@ -1,2 +1,2 @@
-{"_format":"brute-force-finder-ndjson","_version":1}
+{"_format":"brute-force-finder-ndjson","version":2,"tables":["categories"]}
 {"table":"categories","record":{"name":"Browser Test Category"}}

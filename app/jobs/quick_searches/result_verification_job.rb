@@ -4,6 +4,8 @@ module QuickSearches
   class ResultVerificationJob < ApplicationJob
     sidekiq_options queue: :verifications, retry: 0
 
+    def self.rls_tenant_optional? = true
+
     MAX_FETCH_ATTEMPTS = Results::VerificationJob::MAX_FETCH_ATTEMPTS
     RETRY_DELAYS = Results::VerificationJob::RETRY_DELAYS
 

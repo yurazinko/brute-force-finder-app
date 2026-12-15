@@ -58,6 +58,26 @@ RSpec.describe Results::DorkParser do
       )
     end
 
+    it "collects terms from nested NOT groups without requiring them" do
+      parsed = described_class.parse("python NOT (django OR (flask AND bottle))")
+
+      expect(parsed.groups).to eq([["python"]])
+      expect(parsed.excluded_terms).to contain_exactly("django", "flask", "bottle")
+    end
+
+    it "does not treat quoted boolean words inside a negated group as operators" do
+      parsed = described_class.parse('python NOT ("not django" OR flask)')
+
+      expect(parsed.groups).to eq([["python"]])
+      expect(parsed.excluded_terms).to contain_exactly("not django", "flask")
+    end
+
+    it "ignores the search-engine date presentation token and trailing commas" do
+      expect(described_class.parse_groups("ruby, /date developer,")).to eq(
+        [["ruby"], ["developer"]]
+      )
+    end
+
     it "converts OR mixed with AND into equivalent CNF groups" do
       expect(described_class.parse_groups("x OR (y z)")).to eq([%w[x y], %w[x z]])
     end

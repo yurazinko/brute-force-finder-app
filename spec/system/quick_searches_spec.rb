@@ -4,12 +4,13 @@ require "rails_helper"
 require "sidekiq/testing"
 require_relative "../support/capybara_cuprite"
 require_relative "../support/system_test_helpers"
+require_relative "../support/search_engine_http_helpers"
 
 RSpec.describe "Quick Search", type: :system do
   before do
     Sidekiq::Testing.fake!
     QuickSearches::ActivationJob.jobs.clear
-    allow(QuickSearches::ActivationJob).to receive(:perform_async).and_return("quick-search-job")
+    QuickSearches::ResultVerificationJob.jobs.clear
   end
 
   it "lets a guest submit a query without creating a persistent campaign" do
@@ -27,7 +28,7 @@ RSpec.describe "Quick Search", type: :system do
     end.not_to change(Search, :count)
 
     expect(token).to be_present
-    expect(QuickSearches::ActivationJob).to have_received(:perform_async).with(token, nil)
+    expect(QuickSearches::ActivationJob.jobs.last.fetch("args")).to eq([token, nil])
     expect(page).to have_button("🧹 Clear results")
   ensure
     clear_seeded_quick_search(token)
@@ -40,7 +41,7 @@ RSpec.describe "Quick Search", type: :system do
     click_button "🔍 Search"
 
     expect(page).to have_current_path(root_path)
-    expect(QuickSearches::ActivationJob).not_to have_received(:perform_async)
+    expect(QuickSearches::ActivationJob.jobs).to be_empty
     expect(page).to have_field("query", with: "")
   end
 
@@ -222,5 +223,104 @@ RSpec.describe "Quick Search", type: :system do
     ensure
       clear_seeded_quick_search(token)
     end
+  end
+
+  it "runs a guest search through the real engine collectors and verifies the fetched page" do
+    result_url = "https://93.184.216.34/jobs/ruby-developer"
+
+    with_stubbed_search_engine_apis(result_url: result_url) do
+      visit root_path
+      fill_in "query", with: "Ruby developer"
+      click_button "🔍 Search"
+      token = Rack::Utils.parse_nested_query(URI(page.current_url).query).fetch("quick_search")
+
+      expect(QuickSearches::ActivationJob.jobs.size).to eq(1)
+      perform_next_sidekiq_job(QuickSearches::ActivationJob, queue: "scraping")
+
+      stored_result = QuickSearch::Store.results(token).sole
+      expect(stored_result).to include(
+        "url" => result_url,
+        "title" => "Ruby developer role",
+        "verification_status" => "pending"
+      )
+      expect(QuickSearches::ResultVerificationJob.jobs.size).to eq(1)
+
+      stub_request(:get, result_url).to_return(
+        status: 200,
+        headers: { "Content-Type" => "text/html; charset=utf-8" },
+        body: "<html><body><main><article><h1>Ruby developer role</h1>" \
+              "<p>Build Ruby applications and maintain developer tooling for a distributed engineering team.</p>" \
+              "<p>Own production services, deployment workflows, monitoring and technical documentation.</p>" \
+              "</article></main></body></html>"
+      )
+      perform_next_sidekiq_job(QuickSearches::ResultVerificationJob, queue: "verifications")
+
+      expect(QuickSearch::Store.fetch(token).fetch("status")).to eq("completed")
+      expect(QuickSearch::Store.results(token).sole.fetch("verification_status")).to eq("verified")
+    ensure
+      QuickSearch::Store.clear!(token) if token.present?
+    end
+  end
+
+  it "records a terminal verification error when the background queue rejects a candidate" do
+    result_url = "https://93.184.216.34/jobs/queue-failure"
+
+    allow(QuickSearches::ResultVerificationJob).to receive(:perform_async)
+      .and_raise("verification queue unavailable")
+
+    with_stubbed_search_engine_apis(result_url: result_url) do
+      visit root_path
+      fill_in "query", with: "Ruby developer"
+      click_button "🔍 Search"
+      token = Rack::Utils.parse_nested_query(URI(page.current_url).query).fetch("quick_search")
+
+      perform_next_sidekiq_job(QuickSearches::ActivationJob, queue: "scraping")
+
+      expect(QuickSearch::Store.fetch(token)).to include("status" => "completed")
+      expect(QuickSearch::Store.results(token).sole).to include(
+        "verification_status" => "unverified_error",
+        "relevance_score" => 0,
+        "matched_keywords" => []
+      )
+    ensure
+      QuickSearch::Store.clear!(token) if token.present?
+    end
+  end
+
+  it "finishes cleanly when providers return errors and no results" do
+    with_stubbed_search_engine_apis(result_url: nil, degoog_status: 503) do
+      visit root_path
+      fill_in "query", with: "Ruby developer"
+      click_button "🔍 Search"
+      token = Rack::Utils.parse_nested_query(URI(page.current_url).query).fetch("quick_search")
+
+      perform_next_sidekiq_job(QuickSearches::ActivationJob, queue: "scraping")
+
+      expect(QuickSearch::Store.fetch(token)).to include(
+        "status" => "failed",
+        "results_count" => 0
+      )
+      expect(QuickSearch::Store.results(token)).to be_empty
+    ensure
+      QuickSearch::Store.clear!(token) if token.present?
+    end
+  end
+
+  it "marks the search failed when an unexpected collector exception escapes" do
+    allow(SearchEngines::ResultsCollector).to receive(:call).and_raise(IOError, "collector crashed")
+
+    visit root_path
+    fill_in "query", with: "Ruby developer"
+    click_button "🔍 Search"
+    token = Rack::Utils.parse_nested_query(URI(page.current_url).query).fetch("quick_search")
+
+    perform_next_sidekiq_job(QuickSearches::ActivationJob, queue: "scraping")
+
+    expect(QuickSearch::Store.fetch(token)).to include(
+      "status" => "failed",
+      "error" => "collector crashed"
+    )
+  ensure
+    QuickSearch::Store.clear!(token) if token.present?
   end
 end

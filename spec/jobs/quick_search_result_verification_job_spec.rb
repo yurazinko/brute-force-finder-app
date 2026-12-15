@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "rails_helper"
+require "sidekiq/testing"
+require_relative "../support/system_test_helpers"
 
 RSpec.describe QuickSearches::ResultVerificationJob, type: :job do
   let(:token) { SecureRandom.hex(16) }
@@ -253,5 +255,121 @@ RSpec.describe QuickSearches::ResultVerificationJob, type: :job do
         matched_keywords: []
       )
     )
+  end
+end
+
+RSpec.describe QuickSearches::ResultVerificationJob, type: :job do
+  let(:token) { SecureRandom.hex(16) }
+  let(:url_hash) { "integration-#{SecureRandom.hex(8)}" }
+  let(:result_url) { "https://quick-search-#{SecureRandom.hex(5)}.example.test/jobs/ruby" }
+
+  before do
+    Sidekiq::Testing.fake!
+    described_class.jobs.clear
+    seed_pending_result
+  end
+
+  after do
+    QuickSearch::Store.clear!(token)
+    clear_domain_throttle
+    described_class.jobs.clear
+  end
+
+  it "retries transient HTTP failures and only completes after the retry budget is exhausted" do
+    stub_request(:get, result_url).to_return(status: 503)
+    enqueue_verification
+
+    (0..Results::VerificationJob::MAX_FETCH_ATTEMPTS).each do |attempt|
+      payload = perform_next_sidekiq_job(described_class, queue: "verifications")
+      expect(payload.fetch("args").fetch(3, 0)).to eq(attempt)
+
+      next unless attempt < Results::VerificationJob::MAX_FETCH_ATTEMPTS
+
+      expect(QuickSearch::Store.result(token, url_hash: url_hash))
+        .to include("verification_status" => "pending")
+      expect(described_class.jobs.last.fetch("args").last).to eq(attempt + 1)
+      clear_domain_throttle
+    end
+
+    expect(QuickSearch::Store.result(token, url_hash: url_hash)).to include(
+      "verification_status" => "unverified_error",
+      "relevance_score" => 0,
+      "matched_keywords" => []
+    )
+    expect(QuickSearch::Store.fetch(token)).to include(
+      "status" => "completed",
+      "verification_completed_count" => 1,
+      "verification_pending_count" => 0
+    )
+    expect(stub_request(:get, result_url)).to have_been_requested.times(
+      Results::VerificationJob::MAX_FETCH_ATTEMPTS + 1
+    )
+  end
+
+  it "reschedules a throttled domain without fetching and proceeds after the throttle expires" do
+    allow(Results::StreamingPageFetcher).to receive(:fetch_and_match).and_return(
+      Results::PageFetcher::FetchResult.new(
+        text: "Ruby developer role. Build and maintain Ruby applications with a distributed backend " \
+              "engineering team. Own production services, deployment and operational tooling.",
+        status: :verified
+      )
+    )
+    expect(Results::DomainThrottle.acquire?(URI(result_url).host)).to be(true)
+    enqueue_verification
+
+    first_payload = perform_next_sidekiq_job(described_class, queue: "verifications")
+
+    expect(first_payload.fetch("args").fetch(3, 0)).to eq(0)
+    expect(described_class.jobs.last.fetch("args").last).to eq(0)
+    expect(QuickSearch::Store.result(token, url_hash: url_hash))
+      .to include("verification_status" => "pending")
+    expect(Results::StreamingPageFetcher).not_to have_received(:fetch_and_match)
+
+    clear_domain_throttle
+    perform_next_sidekiq_job(described_class, queue: "verifications")
+
+    expect(QuickSearch::Store.result(token, url_hash: url_hash))
+      .to include("verification_status" => "verified")
+    expect(QuickSearch::Store.fetch(token)).to include("status" => "completed")
+    expect(Results::StreamingPageFetcher).to have_received(:fetch_and_match).once
+  end
+
+  it "marks the result as an error when the shared verifier raises unexpectedly" do
+    allow(Results::PageVerifier).to receive(:call).and_raise(IOError, "unexpected verifier failure")
+    enqueue_verification
+
+    perform_next_sidekiq_job(described_class, queue: "verifications")
+
+    expect(QuickSearch::Store.result(token, url_hash: url_hash)).to include(
+      "verification_status" => "unverified_error",
+      "relevance_score" => 0,
+      "matched_keywords" => []
+    )
+    expect(QuickSearch::Store.fetch(token)).to include("status" => "completed")
+  end
+
+  private
+
+  def seed_pending_result
+    QuickSearch::Store.create!(token: token, user_id: nil, query: '"Ruby" "developer"')
+    QuickSearch::Store.append_results(token, [pending_result_attributes])
+    QuickSearch::Store.begin_verifications!(token, 1)
+  end
+
+  def pending_result_attributes
+    {
+      url: result_url, url_hash: url_hash, title: "Ruby developer role",
+      content: "Ruby developer role preview", engine: "Integration test",
+      status: "unread", acknowledged: false, relevance_score: 0,
+      matched_keywords: [], verification_status: "pending", created_at: Time.current.iso8601
+    }
+  end
+
+  def enqueue_verification
+    described_class.perform_async(token, nil, url_hash)
+  end
+
+  def clear_domain_throttle
+    Sidekiq.redis { |redis| redis.del("domain_throttle:#{URI(result_url).host}") }
   end
 end

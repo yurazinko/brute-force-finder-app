@@ -160,4 +160,71 @@ RSpec.describe SearchEngines::Yacy::Api::Crawler do
       end
     end
   end
+
+  describe "#execute through the real HTTP and Redis adapters" do
+    let(:node_urls) { Array.new(3) { "http://crawler-#{SecureRandom.hex(5)}.example.test" } }
+
+    around do |example|
+      previous_url = ENV.fetch("YACY_PEER_URLS", nil)
+      ENV["YACY_PEER_URLS"] = node_urls.join(",")
+      clear_crawler_pool
+      example.run
+    ensure
+      restore_environment("YACY_PEER_URLS", previous_url)
+      clear_crawler_pool
+    end
+
+    it "dispatches a crawl request to the configured live node" do
+      node_urls.each do |url|
+        stub_request(:post, "#{url}/Crawler_p.html").to_return(status: 200, body: "accepted")
+      end
+
+      response = described_class.new(query, {}).execute
+      dispatched_url = response.dig(:data, :instance)
+
+      expect(response).to include(success: true, data: include(status: 200))
+      expect(node_urls).to include(dispatched_url)
+      expect(stub_request(:post, "#{dispatched_url}/Crawler_p.html")).to have_been_requested.once
+    end
+
+    it "marks a node dead after repeated HTTP failures and returns an error" do
+      node_urls.each do |url|
+        stub_request(:post, "#{url}/Crawler_p.html").to_return(status: 503)
+      end
+
+      response = described_class.new(query, {}).execute
+
+      expect(response).to include(success: false, error: /Failed after 3 attempts/)
+      node_urls.each do |url|
+        expect(stub_request(:post, "#{url}/Crawler_p.html")).to have_been_requested.once
+        expect(redis_dead_node?(url)).to be(true)
+      end
+    end
+
+    it "marks a node dead when the HTTP connection raises" do
+      node_urls.each do |url|
+        stub_request(:post, "#{url}/Crawler_p.html").to_raise(SocketError.new("Connection refused"))
+      end
+
+      response = described_class.new(query, {}).execute
+
+      expect(response).to include(success: false, error: /Failed after 3 attempts/)
+      node_urls.each { |url| expect(redis_dead_node?(url)).to be(true) }
+    end
+
+    def clear_crawler_pool
+      SearchEngines::REDIS_POOL.with do |redis|
+        redis.del("yacy:peers_pool", "yacy:peers_pool:synced", "yacy:peers_pool:lock")
+        redis.del(*node_urls.map { |url| "yacy:dead:#{url}" })
+      end
+    end
+
+    def redis_dead_node?(node_url)
+      SearchEngines::REDIS_POOL.with { |redis| redis.exists?("yacy:dead:#{node_url}") }
+    end
+
+    def restore_environment(key, value)
+      value.nil? ? ENV.delete(key) : ENV[key] = value
+    end
+  end
 end

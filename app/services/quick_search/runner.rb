@@ -135,7 +135,11 @@ module QuickSearch
       updated = Store.update_result!(
         @token,
         url_hash: url_hash,
-        attributes: { verification_status: "unverified_error" }
+        attributes: {
+          verification_status: "unverified_error",
+          relevance_score: 0,
+          matched_keywords: []
+        }
       )
       Broadcaster.replace_result(@token, build_result(updated)) if updated
       state = Store.complete_verification!(@token, url_hash: url_hash)

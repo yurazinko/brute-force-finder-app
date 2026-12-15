@@ -187,14 +187,29 @@ module SystemTestQuickSearchHelpers
   end
 end
 
+module SystemTestJobHelpers
+  def perform_next_sidekiq_job(job_class, queue:)
+    payload = job_class.jobs.shift
+    raise "No enqueued job found for #{job_class.name}" unless payload
+
+    worker = job_class.new
+    Rls::SidekiqSupport::ServerMiddleware.new.call(worker, payload, queue) do
+      worker.perform(*payload.fetch("args"))
+    end
+    payload
+  end
+end
+
 module SystemTestHelpers
   include SystemTestUserHelpers
   include SystemTestAuthenticationHelpers
   include SystemTestInteractionHelpers
   include SystemTestCampaignHelpers
   include SystemTestQuickSearchHelpers
+  include SystemTestJobHelpers
 end
 
 RSpec.configure do |config|
   config.include SystemTestHelpers, type: :system
+  config.include SystemTestJobHelpers, type: :job
 end

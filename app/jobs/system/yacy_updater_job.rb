@@ -5,6 +5,8 @@ module System
     sidekiq_options queue: :system, retry: 3
 
     YACY_IMAGE = ENV.fetch("YACY_IMAGE", "yacy/yacy_search_server:latest-alpine")
+    SMOKE_TEST_MAX_ATTEMPTS = 20
+    SMOKE_TEST_INTERVAL = 30
 
     private
 
@@ -42,11 +44,8 @@ module System
       service_host = info[:service]
       url = URI("http://#{service_host}:8090/yacysearch.json?query=test")
 
-      max_retries = 20
-      sleep_interval = 30
-
       found = false
-      max_retries.times do |attempt|
+      SMOKE_TEST_MAX_ATTEMPTS.times do |attempt|
         begin
           response = Net::HTTP.get_response(url)
           if response.is_a?(Net::HTTPSuccess)
@@ -58,13 +57,16 @@ module System
           end
         end
 
-        logger.info "[YacyUpdaterJob] Waiting for HTTP server on #{service_host} (#{attempt + 1}/#{max_retries})..."
-        sleep sleep_interval
+        message = "[YacyUpdaterJob] Waiting for HTTP server on #{service_host} " \
+                  "(#{attempt + 1}/#{SMOKE_TEST_MAX_ATTEMPTS})..."
+        logger.info message
+        sleep SMOKE_TEST_INTERVAL
       end
 
       return if found
 
-      raise "Smoke test failed for #{service_host}: Server was not ready after #{max_retries * sleep_interval} seconds"
+      raise "Smoke test failed for #{service_host}: " \
+            "Server was not ready after #{SMOKE_TEST_MAX_ATTEMPTS * SMOKE_TEST_INTERVAL} seconds"
     end
   end
 end
