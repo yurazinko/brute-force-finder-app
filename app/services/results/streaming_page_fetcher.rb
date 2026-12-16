@@ -31,6 +31,9 @@ module Results
       @url = url
     end
 
+    # Raised for URLs we must never request (private/internal destinations). Permanent.
+    class UnsafeUrlError < StandardError; end
+
     def fetch
       @deadline = monotonic_now + TOTAL_DEADLINE_SECONDS
       body, response, truncated = fetch_stream
@@ -38,6 +41,9 @@ module Results
       return http_error_result(response) unless successful_response?(response)
 
       extract_response_body(body, response, truncated)
+    rescue UnsafeUrlError, Addressable::URI::InvalidURIError, URI::InvalidURIError => e
+      log_fetch_failure(e)
+      empty_fetch_result(:error, nil, permanent: true)
     rescue StandardError => e
       log_fetch_failure(e)
       error_result
@@ -52,7 +58,9 @@ module Results
     def stream_page_content(current_url, redirects_remaining = MAX_REDIRECTS)
       check_deadline!
       raise "Too many HTTP redirects" if redirects_remaining.negative?
-      raise "SSRF blocked: unsafe URL destination (#{current_url})" unless Results::SafeUrlValidator.safe?(current_url)
+      unless Results::SafeUrlValidator.safe?(current_url)
+        raise UnsafeUrlError, "SSRF blocked: unsafe URL destination (#{current_url})"
+      end
 
       uri = URI.parse(Addressable::URI.parse(current_url).normalize.to_s)
       state = initial_stream_state
@@ -138,6 +146,10 @@ module Results
       return false unless marker_present
 
       status = response&.code.to_i
+      # A 2xx page is content, not a block. Cloudflare's JS-detections beacon
+      # (/cdn-cgi/challenge-platform/...) is embedded in ordinary 200 pages.
+      return false if status.between?(200, 299)
+
       cloudflare = response_header(response, "server").to_s.downcase.include?("cloudflare")
       blocked_status = [403, 429, 503].include?(status)
       blocked_status || cloudflare
@@ -159,11 +171,12 @@ module Results
       empty_fetch_result(:error)
     end
 
-    def empty_fetch_result(status, response = nil)
+    def empty_fetch_result(status, response = nil, permanent: false)
       PageFetcher::FetchResult.new(
         text: "",
         status: status,
-        status_code: response&.code&.to_i
+        status_code: response&.code&.to_i,
+        permanent: permanent
       )
     end
 

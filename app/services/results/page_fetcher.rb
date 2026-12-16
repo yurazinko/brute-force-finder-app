@@ -24,10 +24,15 @@ module Results
       "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0"
     ].freeze
 
+    # HTTP statuses that will not change on a retry (gone / invalid / needs login).
+    PERMANENT_HTTP_STATUSES = [400, 401, 404, 410, 451].freeze
+
     FetchResult = Struct.new(
-      :text, :status, :extraction_source, :truncated, :status_code, :content_type,
+      :text, :status, :extraction_source, :truncated, :status_code, :content_type, :permanent,
       keyword_init: true
     ) do
+      # An error that retrying cannot fix: dead page, or a URL we refuse to / cannot fetch.
+      def permanent? = status == :error && (permanent == true || PERMANENT_HTTP_STATUSES.include?(status_code))
       def captcha_detected? = status == :captcha
       def error? = %i[error extraction_failed unsupported_content_type].include?(status)
       def extraction_failed? = status == :extraction_failed

@@ -48,7 +48,11 @@ module Results
     end
 
     def transient_failure?(fetch_result)
-      %i[error captcha].include?(fetch_result.status)
+      %i[error captcha].include?(fetch_result.status) && !permanent_failure?(fetch_result)
+    end
+
+    def permanent_failure?(fetch_result)
+      fetch_result.try(:permanent?) == true
     end
 
     def attributes_for(fetch_result)

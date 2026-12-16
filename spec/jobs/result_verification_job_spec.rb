@@ -35,7 +35,7 @@ RSpec.describe Results::VerificationJob, type: :job do
   end
 
   before do
-    allow(Results::DomainThrottle).to receive(:acquire?).and_return(true)
+    allow(Results::DomainThrottle).to receive(:reserve).and_return(0.0)
     allow(Results::StreamingPageFetcher).to receive(:fetch_and_match).and_return(fetch_result)
     allow(Results::RelevanceRanker).to receive(:call).and_return(rank_result)
     allow(SearchCampaigns::LifecycleNotifier).to receive(:broadcast_result_update)
@@ -81,18 +81,32 @@ RSpec.describe Results::VerificationJob, type: :job do
       end
     end
 
-    context "when domain is throttled" do
+    context "when the domain's next fetch slot is in the future" do
       before do
-        allow(Results::DomainThrottle).to receive(:acquire?).with("example.com").and_return(false)
+        allow(Results::DomainThrottle).to receive(:reserve).with("example.com").and_return(4.5)
       end
 
-      it "reschedules the job using perform_in with jitter and does not fetch the page" do
-        expect(described_class).to receive(:perform_in).with(
-          be_between(3.seconds, 6.seconds), result.id, nil, 0
-        )
+      it "schedules itself once at the reserved slot instead of polling, and does not fetch yet" do
+        expect(described_class).to receive(:perform_in).with(4.5, result.id, nil, 0, 1)
         expect(Results::StreamingPageFetcher).not_to receive(:fetch_and_match)
 
         described_class.new.perform(result.id)
+      end
+
+      it "extends the lease to cover the wait so the sweep cannot enqueue a duplicate" do
+        allow(described_class).to receive(:perform_in)
+
+        described_class.new.perform(result.id)
+
+        expect(result.reload.next_verification_at)
+          .to be_within(1.minute).of(4.5.seconds.from_now + described_class::CLAIM_LEASE)
+      end
+
+      it "does not reserve another slot when it runs at the slot it already holds" do
+        expect(Results::DomainThrottle).not_to receive(:reserve)
+        expect(Results::StreamingPageFetcher).to receive(:fetch_and_match).and_return(fetch_result)
+
+        described_class.new.perform(result.id, nil, 0, 1)
       end
     end
 
@@ -120,8 +134,8 @@ RSpec.describe Results::VerificationJob, type: :job do
         expect(SearchCampaigns::LifecycleNotifier).to have_received(:broadcast_result_update).with(result)
       end
 
-      it "acquires the per-domain Redis throttle before fetching" do
-        expect(Results::DomainThrottle).to receive(:acquire?).with("example.com").and_return(true)
+      it "reserves a per-domain Redis slot before fetching" do
+        expect(Results::DomainThrottle).to receive(:reserve).with("example.com").and_return(0.0)
 
         described_class.new.perform(result.id)
       end
@@ -281,6 +295,73 @@ RSpec.describe Results::VerificationJob, type: :job do
         expect(result.relevance_score).to eq(0)
         expect(result.matched_keywords).to be_empty
       end
+    end
+  end
+
+  describe "retry budget and scheduling" do
+    def stub_fetch(status:, status_code: nil, permanent: false)
+      failed = instance_double(
+        Results::PageFetcher::FetchResult,
+        status: status,
+        text: "",
+        status_code: status_code,
+        captcha_detected?: status == :captcha,
+        permanent?: permanent
+      )
+      allow(Results::StreamingPageFetcher).to receive(:fetch_and_match).and_return(failed)
+    end
+
+    it "retries a transient failure through the in-job chain without touching the sweep budget" do
+      stub_fetch(status: :error)
+
+      expect(described_class).to receive(:perform_in).with(30.seconds, result.id, nil, 1)
+      described_class.new.perform(result.id)
+
+      expect(result.reload.verification_attempts).to eq(0)
+    end
+
+    it "schedules one sweep retry when the in-job chain is exhausted" do
+      stub_fetch(status: :error)
+
+      described_class.new.perform(result.id, nil, described_class::MAX_FETCH_ATTEMPTS)
+      result.reload
+
+      expect(result.verification_status).to eq("unverified_error")
+      expect(result.verification_attempts).to eq(1)
+      expect(result.next_verification_at).to be_within(1.minute).of(1.hour.from_now)
+    end
+
+    it "gives up (no further schedule) once the sweep retry budget is spent" do
+      stub_fetch(status: :error)
+      result.update!(verification_attempts: described_class::SWEEP_BACKOFFS.size)
+
+      described_class.new.perform(result.id, nil, described_class::MAX_FETCH_ATTEMPTS)
+      result.reload
+
+      expect(result.verification_attempts).to eq(described_class::SWEEP_BACKOFFS.size + 1)
+      expect(result.next_verification_at).to be_nil
+    end
+
+    it "does not retry or reschedule permanent failures such as 404" do
+      stub_fetch(status: :error, status_code: 404, permanent: true)
+
+      expect(described_class).not_to receive(:perform_in)
+      described_class.new.perform(result.id)
+      result.reload
+
+      expect(result.verification_status).to eq("unverified_error")
+      expect(result.verification_attempts).to eq(0)
+      expect(result.next_verification_at).to be_nil
+    end
+
+    it "clears the lease when the result reaches a definitive verdict" do
+      result.update!(next_verification_at: 10.minutes.from_now)
+
+      described_class.new.perform(result.id)
+      result.reload
+
+      expect(result.verification_status).to eq("verified")
+      expect(result.next_verification_at).to be_nil
     end
   end
 end

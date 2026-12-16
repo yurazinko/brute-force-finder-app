@@ -9,6 +9,7 @@
 #  content             :text
 #  engine              :string
 #  matched_keywords    :jsonb            not null
+#  next_verification_at :datetime
 #  relevance_score     :integer          default(0), not null
 #  status              :string           default("unread"), not null
 #  target_domain       :string
@@ -16,6 +17,7 @@
 #  title               :string
 #  url                 :string           not null
 #  url_hash            :string           not null
+#  verification_attempts :integer        default(0), not null
 #  verification_status :string           default("pending"), not null
 #  viewed_at           :datetime
 #  created_at          :datetime         not null
