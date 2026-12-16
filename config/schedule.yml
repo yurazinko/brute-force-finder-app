@@ -24,3 +24,9 @@ degoog_updater_job:
   cron: "20 13 * * *"
   class: "System::DegoogUpdaterJob"
   queue: system
+
+stale_verification_sweep_job:
+  cron: "*/15 * * * *"
+  class: "System::StaleVerificationSweepJob"
+  queue: system
+  description: "Re-enqueue stale pending and unverified result pages"

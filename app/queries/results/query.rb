@@ -60,31 +60,11 @@ module Results
 
     def filter_by_relevance(scope)
       return scope unless unread_status?
-      return filter_for_search_mode(scope) if search.present?
 
-      max_score = RelevanceRanker::MAX_SCORE_WITHOUT_CAPTCHA # TODO: Implement an option to show/hide unverified results
-      # A global feed may combine campaigns with different thresholds. Apply
-      # each parent search's mode to its own results instead of choosing one.
-      condition = if show_less_relevant?
-                    "CASE WHEN searches.relevance_mode = 'strict' " \
-                      "THEN results.relevance_score < #{max_score} " \
-                      "ELSE results.relevance_score <= 0 END"
-                  else
-                    "CASE WHEN searches.relevance_mode = 'strict' " \
-                      "THEN results.relevance_score >= #{max_score} " \
-                      "ELSE results.relevance_score > 0 END"
-                  end
-
-      scope.joins(:search).where(Arel.sql(condition))
-    end
-
-    def filter_for_search_mode(scope)
-      if search.strict_mode?
-        operator = show_less_relevant? ? "<" : ">="
-        scope.where("results.relevance_score #{operator} ?", RelevanceRanker::MAX_SCORE_WITHOUT_CAPTCHA)
+      if show_less_relevant?
+        scope.where.not(id: Result.relevant.select(:id))
       else
-        operator = show_less_relevant? ? "<=" : ">"
-        scope.where("results.relevance_score #{operator} 0")
+        scope.merge(Result.relevant)
       end
     end
 

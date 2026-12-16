@@ -68,7 +68,7 @@ RSpec.describe SearchCampaigns::Activator, type: :service do
         expect(Turbo::StreamsChannel).to have_received(:broadcast_render_to).with(
           search, :results,
           template: "searches/update_status",
-          assigns: { message: /Initializing 2 parallel scraping streams/ }
+          locals: { message: /Initializing 2 parallel scraping streams/ }
         )
       end
     end

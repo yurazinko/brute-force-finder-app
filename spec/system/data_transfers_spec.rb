@@ -44,6 +44,24 @@ RSpec.describe "Database Sync & Backups", type: :system do
     expect(args.first).to eq(user.id)
     expect(args.second).not_to include("results")
     expect(args.second).to include("categories")
+
+    create(:category, user: user, name: "Exported system category")
+    payload = perform_next_sidekiq_job(Database::DataExportJob, queue: "default")
+
+    expect(payload.fetch("rls_user_id")).to eq(user.id)
+    expect(user.reload.data_export).to be_attached
+
+    export_lines = user.data_export.download.lines.map { |line| JSON.parse(line) }
+    expect(export_lines.first).to include(
+      "_format" => Database::DataExportService::FORMAT,
+      "version" => Database::DataExportService::FORMAT_VERSION
+    )
+    expect(export_lines).to include(
+      hash_including(
+        "table" => "categories",
+        "record" => hash_including("name" => "Exported system category")
+      )
+    )
   end
 
   it "uploads a backup file and queues an import" do
@@ -54,11 +72,21 @@ RSpec.describe "Database Sync & Backups", type: :system do
     )
     click_button "Upload & Sync Database"
 
+    # The form is submitted asynchronously through Turbo. The replacement is
+    # rendered after perform_async has returned, so wait for that response
+    # before inspecting Sidekiq's fake queue from the spec thread.
+    expect(page).to have_css("#import", text: "File uploaded. Starting sync...")
     expect(Database::DataImportJob.jobs.size).to eq(1)
     args = Database::DataImportJob.jobs.last.fetch("args")
     expect(args.second).to eq(user.id)
     expect(File).to exist(args.first)
     expect(File.read(args.first)).to include('"_format":"brute-force-finder-ndjson"')
+
+    payload = perform_next_sidekiq_job(Database::DataImportJob, queue: "default")
+
+    expect(payload.fetch("rls_user_id")).to eq(user.id)
+    expect(Category.find_by!(user: user, name: "Browser Test Category")).to be_present
+    expect(File).not_to exist(args.first)
   ensure
     FileUtils.rm_f(args.first) if defined?(args) && args.present?
   end

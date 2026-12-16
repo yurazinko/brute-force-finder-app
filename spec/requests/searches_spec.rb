@@ -40,10 +40,14 @@ RSpec.describe "Searches", type: :request do
 
   describe "GET /searches/:id (show)" do
     context "without filters (HTML)" do
-      it "returns a successful response and shows search details" do
+      it "returns a successful response and shows search details and live stream targets" do
         get search_path(search)
         expect(response).to have_http_status(:ok)
         expect(response.body).to include("Ruby Backend")
+        assert_select "#live_tracker_message"
+        assert_select "#search_lifecycle_indicator"
+        assert_select "#search_success_status", count: 0
+        assert_select "#results_pool_list"
       end
     end
 
@@ -190,8 +194,8 @@ RSpec.describe "Searches", type: :request do
           {
             "url" => "https://example.com/rails-job",
             "url_hash" => "quick-result-hash",
-            "title" => "Rails developer",
-            "content" => "Ruby on Rails role",
+            "title" => "Ruby Rails developer",
+            "content" => "Unrelated footer and sidebar preview text",
             "engine" => "SearXNG",
             "status" => "watched",
             "acknowledged" => true,
@@ -229,7 +233,7 @@ RSpec.describe "Searches", type: :request do
         expect(imported_result.acknowledged).to be(true)
         expect(imported_result.relevance_score).to eq(95)
         expect(imported_result.matched_keywords).to eq(%w[Ruby Rails])
-        expect(imported_result.verification_status).to eq("verified")
+        expect(imported_result.verification_status).to eq("pending")
         expect(response).to redirect_to(search_path(created_search))
 
         follow_redirect!
@@ -327,9 +331,16 @@ RSpec.describe "Searches", type: :request do
           allow_any_instance_of(Search).to receive(:activate_search!).and_return(true)
         end
 
-        it "returns a successful turbo stream response" do
+        it "updates lifecycle chrome without replacing the live tracker message" do
           post activate_search_path(search, format: :turbo_stream), params: { target_ids: [target1.id] }
+
           expect(response).to have_http_status(:ok)
+          expect(response.media_type).to eq("text/vnd.turbo-stream.html")
+          assert_select "turbo-stream[action='replace'][target='search_#{search.id}_badge']"
+          assert_select "turbo-stream[action='update'][target='search_lifecycle_indicator']"
+          assert_select "turbo-stream[target='search_lifecycle_status']", count: 0
+          assert_select "turbo-stream[target='live_tracker_message']", count: 0
+          assert_select "turbo-stream[target='search_success_status']", count: 0
         end
       end
 

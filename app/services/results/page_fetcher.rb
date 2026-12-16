@@ -4,12 +4,12 @@ module Results
   class PageFetcher
     MAX_BODY_SIZE = 2 * 1024 * 1024
 
+    # Deliberately specific challenge markers. A normal page containing a
+    # reCAPTCHA/hCaptcha widget is not, by itself, a blocked page.
     CAPTCHA_INDICATORS = [
-      "cf-challenge", "cf-chl-", "cf-turnstile", "cf-turnstile-response",
-      "g-recaptcha", "hcaptcha", "h-captcha", "captcha challenge",
-      "just a moment...", "attention required!", "are you a human?",
-      "verify you are a human", "please complete the security check",
-      "security check required"
+      "cf-chl-", "cf-challenge", "cf-browser-verification", "challenge-platform",
+      "checking your browser", "attention required! | cloudflare",
+      "enable javascript and cookies to continue"
     ].freeze
 
     CAPTCHA_REGEX = Regexp.new(
@@ -24,9 +24,19 @@ module Results
       "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0"
     ].freeze
 
-    FetchResult = Struct.new(:text, :status, keyword_init: true) do
+    # HTTP statuses that will not change on a retry (gone / invalid / needs login).
+    PERMANENT_HTTP_STATUSES = [400, 401, 404, 410, 451].freeze
+
+    FetchResult = Struct.new(
+      :text, :status, :extraction_source, :truncated, :status_code, :content_type, :permanent,
+      keyword_init: true
+    ) do
+      # An error that retrying cannot fix: dead page, or a URL we refuse to / cannot fetch.
+      def permanent? = status == :error && (permanent == true || PERMANENT_HTTP_STATUSES.include?(status_code))
       def captcha_detected? = status == :captcha
-      def error? = status == :error
+      def error? = %i[error extraction_failed unsupported_content_type].include?(status)
+      def extraction_failed? = status == :extraction_failed
+      def degraded? = status == :degraded
       def verified? = status == :verified
     end
 

@@ -276,7 +276,9 @@ CREATE TABLE public.results (
     target_domain character varying,
     target_pattern character varying,
     target_id bigint,
-    user_id bigint NOT NULL
+    user_id bigint NOT NULL,
+    verification_attempts integer DEFAULT 0 NOT NULL,
+    next_verification_at timestamp(6) without time zone
 );
 
 ALTER TABLE ONLY public.results FORCE ROW LEVEL SECURITY;
@@ -634,6 +636,13 @@ CREATE INDEX idx_results_analytics ON public.results USING btree (search_id, sta
 --
 
 CREATE INDEX idx_results_content_trgm ON public.results USING gin (content public.gin_trgm_ops);
+
+
+--
+-- Name: idx_results_next_verification_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_results_next_verification_at ON public.results USING btree (next_verification_at) WHERE (next_verification_at IS NOT NULL);
 
 
 --
@@ -1052,6 +1061,7 @@ ALTER TABLE public.targets ENABLE ROW LEVEL SECURITY;
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261215120000'),
 ('20261125182000'),
 ('20261125181000'),
 ('20261103204023'),

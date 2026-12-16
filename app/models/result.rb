@@ -9,6 +9,7 @@
 #  content             :text
 #  engine              :string
 #  matched_keywords    :jsonb            not null
+#  next_verification_at :datetime
 #  relevance_score     :integer          default(0), not null
 #  status              :string           default("unread"), not null
 #  target_domain       :string
@@ -16,6 +17,7 @@
 #  title               :string
 #  url                 :string           not null
 #  url_hash            :string           not null
+#  verification_attempts :integer        default(0), not null
 #  verification_status :string           default("pending"), not null
 #  viewed_at           :datetime
 #  created_at          :datetime         not null
@@ -52,13 +54,26 @@
 #
 class Result < ApplicationRecord
   ALLOWED_STATUSES = %w[unread watched garbage interesting].freeze
-  ALLOWED_VERIFICATION_STATUSES = %w[pending verified unverified_captcha unverified_error].freeze
+  ALLOWED_VERIFICATION_STATUSES = %w[
+    pending verified mismatch unverified_captcha unverified_error unverified_degraded
+  ].freeze
+  RELEVANCE_THRESHOLD = 75
 
   belongs_to :search
   belongs_to :target, optional: true
 
   validates :status, inclusion: { in: ALLOWED_STATUSES }
   validates :verification_status, inclusion: { in: ALLOWED_VERIFICATION_STATUSES }
+
+  scope :relevant, lambda {
+    joins(:search)
+      .where(verification_status: "verified")
+      .where(
+        "(searches.relevance_mode = 'strict' AND results.relevance_score >= :threshold) " \
+        "OR (searches.relevance_mode = 'balanced' AND results.relevance_score > 0)",
+        threshold: RELEVANCE_THRESHOLD
+      )
+  }
 
   scope :without_garbage, -> { where.not(status: "garbage") }
   scope :by_status, ->(status) { where(status: status) }

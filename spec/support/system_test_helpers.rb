@@ -84,11 +84,16 @@ module SystemTestCampaignHelpers
   end
 
   def create_system_result(search:, target:, **attributes)
-    result_attributes = default_system_result_attributes.merge(attributes)
+    result_attributes = system_result_url_attributes(target)
+                        .merge(default_system_result_attributes)
+                        .merge(attributes)
     result_attributes[:content] ||= "Ruby Rails backend developer role"
-    Result.create!(result_attributes.merge(
-                     { search: search, target: target }.merge(system_result_url_attributes(target))
-                   ))
+
+    if attributes.key?(:url) && !attributes.key?(:url_hash) && result_attributes[:url].present?
+      result_attributes[:url_hash] = Digest::SHA256.hexdigest(result_attributes[:url])
+    end
+
+    Result.create!(result_attributes.merge(search: search, target: target))
   end
 
   private
@@ -182,14 +187,29 @@ module SystemTestQuickSearchHelpers
   end
 end
 
+module SystemTestJobHelpers
+  def perform_next_sidekiq_job(job_class, queue:)
+    payload = job_class.jobs.shift
+    raise "No enqueued job found for #{job_class.name}" unless payload
+
+    worker = job_class.new
+    Rls::SidekiqSupport::ServerMiddleware.new.call(worker, payload, queue) do
+      worker.perform(*payload.fetch("args"))
+    end
+    payload
+  end
+end
+
 module SystemTestHelpers
   include SystemTestUserHelpers
   include SystemTestAuthenticationHelpers
   include SystemTestInteractionHelpers
   include SystemTestCampaignHelpers
   include SystemTestQuickSearchHelpers
+  include SystemTestJobHelpers
 end
 
 RSpec.configure do |config|
   config.include SystemTestHelpers, type: :system
+  config.include SystemTestJobHelpers, type: :job
 end

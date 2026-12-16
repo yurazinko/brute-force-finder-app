@@ -5,7 +5,6 @@ module SearchEngines
     class RawResultsCollector < BaseRawResultsCollector
       private
 
-      # [Api::TorClient, Api::PublicInstancesClient]
       def client_classes = [Api::TorClient]
     end
   end

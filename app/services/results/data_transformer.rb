@@ -23,9 +23,10 @@ module Results
         next unless filter.valid?
 
         clean_url = Utils::UrlNormalizer.normalize(result[:url], target_configs: @target_configs)
-        next if clean_url.blank?
+        fetch_url = Utils::UrlNormalizer.fetch_url(result[:url])
+        next if clean_url.blank? || fetch_url.blank?
 
-        records << build_record(clean_url, result, filter.rank_result, filter.matched_pattern)
+        records << build_record(fetch_url, result, filter.rank_result, filter.matched_pattern)
       end
     end
 
@@ -43,11 +44,11 @@ module Results
             end
     end
 
-    def build_record(clean_url, result, rank_result, matched_pattern)
+    def build_record(fetch_url, result, rank_result, matched_pattern)
       {
         search_id: @search_id,
-        url: clean_url,
-        url_hash: Utils::UrlNormalizer.hash(clean_url),
+        url: fetch_url,
+        url_hash: Utils::UrlNormalizer.hash(result[:url], target_configs: @target_configs),
         title: result[:title],
         content: result[:content],
         engine: result[:engine],

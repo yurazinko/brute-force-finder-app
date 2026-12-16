@@ -64,14 +64,35 @@ RSpec.describe Results::UrlMatcher, type: :service do
           expect(described_class.matches?(url, target)).to be true
         end
 
-        it "returns true for deeply nested paths under the wildcard (with slashes)" do
+        it "does not cross path separators with a single wildcard" do
           url = "https://github.com/issues/999/comments/12"
-          expect(described_class.matches?(url, target)).to be true
+          expect(described_class.matches?(url, target)).to be false
         end
 
         it "returns false if the wildcard base path is missing" do
           url = "https://github.com/pulls/999"
           expect(described_class.matches?(url, target)).to be false
+        end
+      end
+
+      context "with case-insensitive paths and trailing slashes" do
+        before do
+          TargetPattern.create!(target: target, path_pattern: "/Jobs/Backend/", is_active: true)
+        end
+
+        it "matches case variants and ignores trailing slashes on both paths" do
+          expect(described_class.matches?("https://github.com/jobs/backend", target)).to be(true)
+          expect(described_class.matches?("https://github.com/JOBS/BACKEND/", target)).to be(true)
+        end
+      end
+
+      context "with a deep wildcard (**)" do
+        before do
+          TargetPattern.create!(target: target, path_pattern: "/issues/**", is_active: true)
+        end
+
+        it "matches nested path segments" do
+          expect(described_class.matches?("https://github.com/issues/999/comments/12", target)).to be(true)
         end
       end
 

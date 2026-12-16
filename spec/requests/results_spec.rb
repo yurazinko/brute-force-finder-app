@@ -38,7 +38,8 @@ RSpec.describe "Results", type: :request do
       url_hash: "shared_hash123",
       status: "unread",
       acknowledged: false,
-      relevance_score: 150
+      relevance_score: 150,
+      verification_status: "verified"
     )
   end
 
@@ -50,7 +51,8 @@ RSpec.describe "Results", type: :request do
       url_hash: "shared_hash456",
       status: "unread",
       acknowledged: false,
-      relevance_score: 120
+      relevance_score: 120,
+      verification_status: "verified"
     )
   end
 
@@ -62,7 +64,8 @@ RSpec.describe "Results", type: :request do
       url_hash: "shared_hash789",
       status: "unread",
       acknowledged: false,
-      relevance_score: 74
+      relevance_score: 74,
+      verification_status: "verified"
     )
   end
 
@@ -74,7 +77,8 @@ RSpec.describe "Results", type: :request do
       url_hash: "shared_hash123",
       status: "unread",
       acknowledged: false,
-      relevance_score: 150
+      relevance_score: 150,
+      verification_status: "verified"
     )
   end
 

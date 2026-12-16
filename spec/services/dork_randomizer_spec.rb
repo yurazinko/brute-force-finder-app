@@ -36,6 +36,22 @@ RSpec.describe SearchCampaigns::DorkRandomizer, type: :service do
       expect(results.uniq.size).to be > 1
     end
 
+    it "keeps negative site filters and quoted OR phrases intact while shuffling OR lists" do
+      query = 'site:jobs.example (python OR java) -site:spam.example remote "senior OR engineer" -junior'
+      result = described_class.perform(query)
+
+      expect(result).to include("site:jobs.example", "-site:spam.example", '"senior OR engineer"', "remote", "-junior")
+      expect(result).to match(/\(java OR python\)|\(python OR java\)/)
+    end
+
+    it "can shuffle a top-level OR expression without splitting quoted OR text" do
+      query = 'python OR ruby "senior OR engineer"'
+      result = described_class.perform(query)
+
+      expect(result).to include('"senior OR engineer"')
+      expect(result.split).to contain_exactly("python", "OR", "ruby", '"senior', "OR", 'engineer"')
+    end
+
     it "gracefully handles strings without a site: operator" do
       no_site_dork = "(ruby OR rails) (remote OR anywhere)"
       result = described_class.perform(no_site_dork)

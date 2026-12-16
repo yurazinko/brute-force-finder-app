@@ -1,3 +1,4 @@
+<% counts = local_assigns.fetch(:counts) { @counts } %>
 <%= turbo_stream.update "counter_unread", counts.unread %>
 <%= turbo_stream.update "counter_interesting", counts.interesting %>
 <%= turbo_stream.update "counter_watched", counts.watched %>

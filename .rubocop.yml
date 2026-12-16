@@ -49,6 +49,7 @@ Metrics/AbcSize:
   Max: 20
   Exclude:
     - 'lib/**/*'
+    - 'spec/**/*'
 
 Metrics/MethodLength:
   Max: 15
@@ -88,6 +89,8 @@ Performance/StringIdentifierArgument:
 
 Performance/ChainArrayAllocation:
   Enabled: true
+  Exclude:
+     - 'spec/**/*'
 
 Performance/MapCompact:
   Enabled: true

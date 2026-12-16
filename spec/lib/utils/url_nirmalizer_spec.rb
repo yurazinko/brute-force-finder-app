@@ -16,7 +16,7 @@ RSpec.describe Utils::UrlNormalizer do
         url = "http://example.com/jobs/123"
         normalized = described_class.normalize(url)
 
-        expect(normalized).to eq("http://example.com/jobs/123")
+        expect(normalized).to eq("https://example.com/jobs/123")
       end
 
       it "strips query parameters by default when target_configs is empty or does not allow them" do
@@ -70,6 +70,19 @@ RSpec.describe Utils::UrlNormalizer do
     end
   end
 
+  describe ".fetch_url" do
+    it "preserves the engine-returned query string, port, and original scheme" do
+      url = "http://www.example.com:8080/jobs/Engineer%20Wanted?id=42&source=engine"
+
+      expect(described_class.fetch_url(url)).to eq(url)
+    end
+
+    it "escapes non-ASCII characters and spaces without dropping the URL" do
+      expect(described_class.fetch_url("https://example.com/Praca Kraków/разробник"))
+        .to eq("https://example.com/Praca%20Krak%C3%B3w/%D1%80%D0%B0%D0%B7%D1%80%D0%BE%D0%B1%D0%BD%D0%B8%D0%BA")
+    end
+  end
+
   describe ".extract_domain" do
     it "strips www. prefix if present" do
       expect(described_class.extract_domain("www.example.com")).to eq("example.com")
@@ -110,11 +123,34 @@ RSpec.describe Utils::UrlNormalizer do
       expect(hash1).to eq(hash2)
     end
 
+    it "produces identical hashes for otherwise identical HTTP and HTTPS URLs" do
+      expect(described_class.hash("http://example.com/jobs/1"))
+        .to eq(described_class.hash("https://example.com/jobs/1"))
+    end
+
+    it "keeps query-string variants distinct when that target allows query strings" do
+      config = { "example.com" => true }
+      first = described_class.hash("https://example.com/jobs?id=1", target_configs: config)
+      second = described_class.hash("https://example.com/jobs?id=2", target_configs: config)
+
+      expect(first).not_to eq(second)
+    end
+
     it "produces different hashes for URLs with different path cases (case-sensitive paths)" do
       url_lower = "https://example.com/Jobs/1"
       url_upper = "https://example.com/JOBS/1"
 
       expect(described_class.hash(url_lower)).not_to eq(described_class.hash(url_upper))
+    end
+
+    it "canonicalizes HTTP and HTTPS identities and strips trailing slashes" do
+      expect(described_class.normalize("http://example.com/jobs/")).to eq("https://example.com/jobs")
+      expect(described_class.normalize("https://example.com/jobs")).to eq("https://example.com/jobs")
+    end
+
+    it "preserves non-default ports in the normalized identity" do
+      expect(described_class.normalize("http://example.com:8080/jobs/"))
+        .to eq("https://example.com:8080/jobs")
     end
 
     it "returns nil if the URL cannot be normalized" do

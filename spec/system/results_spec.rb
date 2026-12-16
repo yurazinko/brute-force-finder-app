@@ -3,6 +3,7 @@
 require "rails_helper"
 require_relative "../support/capybara_cuprite"
 require_relative "../support/system_test_helpers"
+require "sidekiq/testing"
 
 RSpec.describe "Results", type: :system do
   let!(:user) { create_system_user }
@@ -12,7 +13,129 @@ RSpec.describe "Results", type: :system do
   end
   let!(:target) { search.targets.first }
 
-  before { sign_in_through_ui(user) }
+  before do
+    Sidekiq::Testing.fake!
+    Results::VerificationJob.jobs.clear
+    sign_in_through_ui(user)
+  end
+
+  it "reveals below-threshold results through Turbo Streams without hiding the appended cards" do
+    search.update!(relevance_mode: "strict")
+    high_result = create_system_result(
+      search: search,
+      target: target,
+      title: "High relevance result",
+      relevance_score: 100,
+      matched_keywords: %w[ruby developer]
+    )
+    below_threshold_result = create_system_result(
+      search: search,
+      target: target,
+      title: "Below threshold result",
+      relevance_score: 50,
+      matched_keywords: ["ruby"],
+      verification_status: "unverified_error"
+    )
+
+    expect(high_result.relevance_score).to eq(100)
+    expect(below_threshold_result).to have_attributes(
+      relevance_score: 50,
+      verification_status: "unverified_error",
+      matched_keywords: ["ruby"]
+    )
+
+    visit search_path(search)
+
+    expect(page).to have_css("#result_#{high_result.id}")
+    expect(page).not_to have_css("#result_#{below_threshold_result.id}")
+    expect(page).to have_link("Show results below this threshold")
+    expect(page).to have_css("#counter_unread", text: "1")
+
+    current_path = page.current_path
+    click_link "Show results below this threshold"
+
+    expect(page).to have_current_path(current_path)
+    expect(page).to have_css("#result_#{below_threshold_result.id}", text: "Below threshold result")
+    expect(page).to have_css("#result_#{high_result.id}", text: "High relevance result")
+    expect(page).to have_css("#counter_unread", text: "2")
+    expect(page).not_to have_link("Show results below this threshold")
+  end
+
+  it "verifies a campaign result through the real fetcher and background job" do
+    result = create_system_result(
+      search: search,
+      target: target,
+      title: "Pending Ruby developer result",
+      relevance_score: 0,
+      matched_keywords: [],
+      verification_status: "pending"
+    )
+
+    visit search_path(search, show_less_relevant: true)
+    expect(page).to have_css("#result_#{result.id}")
+
+    stub_request(:get, result.url).to_return(
+      status: 200,
+      headers: { "Content-Type" => "text/html; charset=utf-8" },
+      body: "<html><body><main><article><h1>Ruby developer role</h1>" \
+            "<p>Build Ruby applications and maintain developer tooling for a distributed engineering team.</p>" \
+            "<p>Own production services, deployment workflows, monitoring and technical documentation.</p>" \
+            "</article></main></body></html>"
+    )
+
+    expect do
+      Results::VerificationJob.perform_async(result.id, user.id)
+    end.to change(Results::VerificationJob.jobs, :size).by(1)
+
+    payload = perform_next_sidekiq_job(Results::VerificationJob, queue: "verifications")
+
+    expect(payload.fetch("rls_user_id")).to eq(user.id)
+    expect(result.reload).to have_attributes(
+      verification_status: "verified",
+      matched_keywords: contain_exactly("ruby", "developer")
+    )
+    expect(stub_request(:get, result.url)).to have_been_requested.once
+  end
+
+  it "updates campaign counters over the live Turbo Stream when verification changes relevance" do
+    result = create_system_result(
+      search: search,
+      target: target,
+      title: "Verified result awaiting downgrade",
+      relevance_score: 100,
+      matched_keywords: %w[ruby developer],
+      verification_status: "pending"
+    )
+    expect(result).to have_attributes(relevance_score: 100, verification_status: "pending")
+
+    # Pending title/URL candidates belong to the less-relevant feed until
+    # their page content has been verified.
+    visit search_path(search, show_less_relevant: true)
+    expect(page).to have_css("turbo-cable-stream-source[connected]")
+    expect(page).to have_css("#counter_unread", text: "1")
+
+    result.update!(
+      relevance_score: 0,
+      matched_keywords: [],
+      verification_status: "unverified_error"
+    )
+    SearchCampaigns::LifecycleNotifier.broadcast_result_update(result)
+    expect(page).to have_css("#result_#{result.id}", text: /Recovered page signals/i)
+
+    counts = Results::Counters.calculate_filtered(
+      search.results,
+      {
+        status: "unread",
+        time_frame: search.time_frame,
+        show_acknowledged: search.show_acknowledged,
+        show_less_relevant: false
+      },
+      search
+    )
+    SearchCampaigns::LifecycleNotifier.broadcast_counters(search, counts)
+
+    expect(page).to have_css("#counter_unread", text: "0")
+  end
 
   it "moves a result to Starred with one click and removes it from Inbox" do
     result = create_system_result(search: search, target: target)
@@ -22,8 +145,10 @@ RSpec.describe "Results", type: :system do
       click_button "Move to Starred"
     end
 
-    expect(result.reload.status).to eq("interesting")
+    # Wait for the Turbo Stream removal, which is returned only after the
+    # status update has committed, before reading through a separate AR object.
     expect(page).to have_no_css("#result_#{result.id}")
+    expect(result.reload.status).to eq("interesting")
 
     visit search_path(search, status: "interesting")
     expect(page).to have_css("#result_#{result.id}")

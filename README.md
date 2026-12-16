@@ -181,7 +181,7 @@ docker compose down
 
 Due to PostgreSQL Row-Level Security (RLS) enforcement, console sessions requiring direct table access across tenants should run under the superuser account:
 
-```console
+```bash
 docker-compose run -e DATABASE_URL="postgres://postgres:password@db:5432/brute_force_finder_app_development" -e RAILS_ENV=development app bundle exec rails c
 ```
 
