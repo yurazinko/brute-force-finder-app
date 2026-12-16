@@ -232,8 +232,137 @@ RSpec.describe Results::MainContentExtractor, type: :service do
         expect(extraction.text).to include("replicate data across multiple nodes")
       end
 
-      it "does not use job-specific selectors or vocabulary" do
-        expect(Results::SemanticPageFallback::CANDIDATE_SELECTORS.join(" ")).not_to match(/job/i)
+      it "selects the text-heavy article over a broad main wrapper with linked secondary content" do
+        html = <<~HTML
+          <html><body><main>
+            <article>
+              <h1>Distributed storage architecture</h1>
+              <p>Distributed storage systems replicate application data across independent
+              nodes to improve availability while tolerating individual machine failures.</p>
+              <p>Consistency models define how clients observe updates across the cluster
+              and explain the guarantees available during network partitions.</p>
+              <p>Operators monitor replication lag, repair unavailable replicas and verify
+              recovery procedures before returning services to normal operation.</p>
+            </article>
+            <div class="secondary-column">
+              <a href="/one">A long reference link about unrelated authentication systems and identity management</a>
+              <a href="/two">Another long reference link about unrelated analytics products and reporting platforms</a>
+              <a href="/three">A third reference link about unrelated storage vendors and cloud infrastructure</a>
+            </div>
+          </main></body></html>
+        HTML
+
+        extraction = described_class.call(html, url: url)
+
+        expect(extraction).to be_degraded
+        expect(extraction.text).to include("replicate application data across independent nodes")
+        expect(extraction.text).not_to include("unrelated authentication systems")
+        expect(extraction.text).not_to include("storage vendors")
+      end
+
+      it "bubbles nested text metrics upward and chooses the most focused substantial container" do
+        html = <<~HTML
+          <html><body><main>
+            <div class="page-context">Section index and article reference.</div>
+            <div class="page-shell">
+              <section class="document-region">
+                <div class="document-copy">
+                  <h1>Operational recovery procedures</h1>
+                  <p>Recovery begins by identifying the failed component and preserving
+                  the available diagnostic information for later investigation.</p>
+                  <p>Operators restore the latest consistent checkpoint, replay valid
+                  transactions and verify dependencies before reopening traffic.</p>
+                  <p>Monitoring remains enabled throughout recovery so incomplete state
+                  transitions and repeated failures are detected immediately.</p>
+                </div>
+              </section>
+            </div>
+          </main></body></html>
+        HTML
+
+        extraction = described_class.call(html, url: url)
+
+        expect(extraction).to be_degraded
+        expect(extraction.text).to include("restore the latest consistent checkpoint")
+        expect(extraction.text).to include("monitoring remains enabled throughout recovery")
+        expect(extraction.text).not_to include("section index")
+      end
+
+      it "keeps the page heading when a nested text block omits it" do
+        html = <<~HTML
+          <html><body><main>
+            <article>
+              <h1>Distributed storage design</h1>
+              <div class="article-copy">
+                <p>Distributed storage systems preserve application data across independent
+                nodes and maintain availability when individual machines become unavailable.</p>
+                <p>Replication policies define consistency guarantees, recovery checkpoints
+                and the process for restoring service after a network partition.</p>
+              </div>
+            </article>
+          </main></body></html>
+        HTML
+
+        extraction = described_class.call(html, url: url)
+
+        expect(extraction).to be_degraded
+        expect(extraction.text).to include("distributed storage design")
+        expect(extraction.text).to include("replication policies define consistency guarantees")
+      end
+
+      it "uses the same page-level link penalty for every nested subtree" do
+        html = <<~HTML
+          <html><body>
+            <div class="layout-3">
+              <p>Read the detailed description of the storage architecture, including
+              the consistency model and the recovery process used by the platform.
+              <a href="/guide">A very long linked guide description that must not
+              become the selected content merely because the anchor is a deep subtree.</a>
+              The remaining text explains how operators validate restored replicas.</p>
+            </div>
+          </body></html>
+        HTML
+
+        extraction = described_class.call(html, url: url)
+
+        expect(extraction).to be_degraded
+        expect(extraction.text).to include("read the detailed description")
+        expect(extraction.text).to include("operators validate restored replicas")
+      end
+
+      it "discovers the dominant subtree without semantic or content-specific selectors" do
+        html = <<~HTML
+          <html><body>
+            <div id="layout-17">
+              <div class="region-a">
+                <div class="panel-4">
+                  <h1>Distributed storage architecture</h1>
+                  <div class="copy-9">
+                    <p>Distributed storage systems replicate application data across
+                    independent nodes to improve availability while tolerating machine failures.</p>
+                    <p>Consistency models define how clients observe updates and explain
+                    guarantees available during network partitions and partial outages.</p>
+                    <p>Operators monitor replication lag, repair unavailable replicas and
+                    verify recovery procedures before restoring normal service.</p>
+                  </div>
+                </div>
+              </div>
+              <div id="region-22">
+                <a href="/one">Unrelated authentication platforms and identity management</a>
+                <a href="/two">Unrelated analytics products and reporting infrastructure</a>
+              </div>
+            </div>
+          </body></html>
+        HTML
+
+        extraction = described_class.call(html, url: url)
+
+        expect(extraction).to be_degraded
+        expect(extraction.text).to include("distributed storage architecture")
+        expect(extraction.text).to include("replicate application data across")
+        expect(extraction.text).not_to include("unrelated authentication platforms")
+        expect(extraction.text).not_to include("analytics products")
+        expect(Results::SemanticPageFallback.const_defined?(:CANDIDATE_SELECTORS, false)).to be(false)
         expect(Results::SemanticPageFallback::BOILERPLATE_CLASS_OR_ID).not_to match("job-description")
       end
 
@@ -283,17 +412,24 @@ RSpec.describe Results::MainContentExtractor, type: :service do
         expect(extraction.text).to be_empty
       end
 
-      it "rejects a body-only fallback without a semantic content region" do
+      it "accepts a dominant generic subtree without semantic content markup" do
         html = <<~HTML
           <html><body>
-            <div>Some page text with enough words to look substantial but no identifiable
-            main content region or semantic content container.</div>
+            <div id="x-184" class="box-2">
+              <p>This page has no main, article, itemprop or ARIA landmark. Its nested
+              text is nevertheless concentrated in one coherent subtree, so structural
+              scoring can identify it without relying on a predefined selector.</p>
+              <p>The extractor should retain this content instead of failing merely
+              because the document uses arbitrary element names and class attributes.</p>
+            </div>
           </body></html>
         HTML
 
         extraction = described_class.call(html, url: url)
 
-        expect(extraction).to be_failed
+        expect(extraction).to be_degraded
+        expect(extraction.text).to include("text is nevertheless concentrated")
+        expect(extraction.text).to include("arbitrary element names")
       end
 
       it "accepts short directory-style content instead of applying an arbitrary text-length threshold" do

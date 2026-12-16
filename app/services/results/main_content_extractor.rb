@@ -3,8 +3,8 @@
 module Results
   # Extracts the page's actual content before relevance keywords are evaluated.
   # Nokodown uses Readability-style paragraph scoring and removes common page
-  # chrome/recommendation widgets. The semantic fallback deliberately refuses
-  # to scan the whole body: it only considers explicit content containers.
+  # chrome/recommendation widgets. The semantic fallback scores body descendants
+  # bottom-up and does not require predefined content-region selectors.
   class MainContentExtractor
     Extraction = Struct.new(:text, :quality, :mode, :source, keyword_init: true) do
       def primary? = quality == :primary

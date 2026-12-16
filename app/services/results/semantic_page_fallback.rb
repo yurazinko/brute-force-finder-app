@@ -4,8 +4,8 @@ require "nokogiri"
 
 module Results
   # Conservative, domain-agnostic fallback for pages Nokodown could not parse.
-  # It relies on document semantics and generic content-region conventions,
-  # never on vocabulary belonging to a particular vertical or search domain.
+  # Content discovery starts at body and scores every descendant subtree;
+  # semantic landmarks are not required to locate the main text.
   class SemanticPageFallback
     RELATED_HEADING = /
       \A(?:
@@ -30,20 +30,6 @@ module Results
       /\b(?:more|other)[\s_-]+(?:from|stories|articles|items|products|posts|content)\b/i
     )
 
-    # Prefer explicit schema/ARIA semantics, then generic document landmarks,
-    # then common content-region names. No selector is tied to a page vertical.
-    CANDIDATE_SELECTORS = [
-      "[itemprop='articleBody']",
-      "[itemprop='mainContentOfPage']",
-      "[role='main']",
-      "main",
-      "article",
-      "#main-content, .main-content, #primary-content, .primary-content, " \
-      "#content, .content, #page-content, .page-content, #entry-content, " \
-      ".entry-content, #post-content, .post-content",
-      "[itemprop='description']"
-    ].freeze
-
     def self.call(html, url: nil)
       new(html, url: url).call
     end
@@ -57,9 +43,8 @@ module Results
       document = Nokogiri::HTML5(@html)
       remove_boilerplate!(document)
 
-      candidate = unique_candidate(document)
+      candidate = content_candidate(document)
       return unless candidate
-      return if multiple_content_units?(candidate)
 
       text = normalize_text(candidate.text)
       text.presence
@@ -94,20 +79,12 @@ module Results
       identifier.match?(BOILERPLATE_CLASS_OR_ID)
     end
 
-    def unique_candidate(document)
-      CANDIDATE_SELECTORS.each do |selector|
-        candidates = document.css(selector).to_a.uniq
-        next if candidates.empty?
+    def content_candidate(document)
+      root = document.at_css("body")
+      return unless root
+      return if multiple_content_units?(root)
 
-        # A higher-priority semantic selector that is ambiguous must fail
-        # closed; falling through to a broader parent could merge unrelated
-        # cards or sections and reintroduce cross-block keyword matches.
-        return nil unless candidates.one?
-
-        return candidates.first
-      end
-
-      nil
+      DomTextScorer.call(root)
     end
 
     def multiple_content_units?(candidate)
