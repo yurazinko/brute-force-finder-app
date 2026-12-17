@@ -64,10 +64,10 @@ RSpec.describe "Targets", type: :system do
   def path_rule_title(mode)
     {
       "exact" => "Only this exact name",
-      "folder_wildcard" => "One page directly below",
+      "folder_wildcard" => "Any single page here (*)",
       "prefix_wildcard" => "A name beginning with this text",
-      "deep_wildcard" => "Anything further down",
-      "suffix_wildcard" => "This page and everything below it"
+      "deep_wildcard" => "Everything below (**)",
+      "suffix_wildcard" => "Starts with this and anything deeper (*)"
     }.fetch(mode)
   end
 
@@ -99,7 +99,7 @@ RSpec.describe "Targets", type: :system do
     click_button "Add URL rule"
     enter_new_path_part(0, "remote")
 
-    page.find("button[title='Add another part of the address']").click
+    page.find("button[title='Add another part after /']").click
     enter_new_path_part(1, "jobs")
     choose_new_path_rule(1, "suffix_wildcard")
 
@@ -135,7 +135,7 @@ RSpec.describe "Targets", type: :system do
     choose_edit_path_rule(0, "deep_wildcard")
     expect(page).to have_css(
       "[data-testid='edit-path-part-trigger-0']",
-      text: "Anything further down",
+      text: "Everything below (**)",
       visible: true
     )
     click_button "Save"
@@ -152,7 +152,7 @@ RSpec.describe "Targets", type: :system do
 
     click_button "Add URL rule"
     choose_new_path_rule(0, "folder_wildcard")
-    page.find("button[title='Add another part of the address']").click
+    page.find("button[title='Add another part after /']").click
     choose_new_path_rule(1, "folder_wildcard")
 
     click_button "Save URL rule"

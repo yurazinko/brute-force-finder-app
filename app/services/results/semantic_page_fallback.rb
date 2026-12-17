@@ -73,7 +73,7 @@ module Results
     def initialize(html, url: nil)
       @html = html.to_s
       @url = url
-      @measures = {}
+      @metrics = NodeMetrics.new
     end
 
     def call
@@ -95,7 +95,7 @@ module Results
     def remove_boilerplate!(document)
       document.css(BOILERPLATE_SELECTORS.join(", ")).remove
       remove_hidden_by_style(document)
-      measure_page(document)
+      @metrics.measure_page(document)
       remove_guarded(document)
       remove_boilerplate_identifiers(document)
       remove_boilerplate_headings(document)
@@ -107,64 +107,13 @@ module Results
       end
     end
 
-    # One bottom-up pass; every later "how much of the page is this node?" is O(1).
-    def measure_page(document)
-      body = document.at_css("body")
-      @page = body ? measure(body) : Measure.new(text: 0, links: 0, paragraphs: 0, h1s: 0)
-    end
-
-    def measure(node)
-      text = 0
-      links = 0
-      paragraphs = node.name == "p" ? 1 : 0
-      h1s = node.name == "h1" ? 1 : 0
-
-      node.children.each do |child|
-        if child.text?
-          text += normalized_length(child.text)
-        elsif child.element?
-          measured = measure(child)
-          text += measured.text
-          links += measured.links
-          paragraphs += measured.paragraphs
-          h1s += measured.h1s
-        end
-      end
-
-      @measures[node.pointer_id] = Measure.new(
-        text: text, links: node.name == "a" ? text : links, paragraphs: paragraphs, h1s: h1s
-      )
-    end
-
-    def normalized_length(value)
-      value.to_s.gsub(/[\s\u00a0]+/, " ").strip.length
-    end
-
-    # True for a wrapper that *is* the page (WebForms <form>, a content container that
-    # happens to be named `cookie-policy`): it dominates the text AND carries the page's
-    # headline or paragraphs. A big related-posts widget dominates a short page too, but
-    # it never contains the page headline.
-    def page_content_wrapper?(node)
-      measure = @measures[node.pointer_id]
-      return false unless measure && @page.text.positive?
-      return false if measure.text < @page.text * DOMINANT_RATIO
-
-      if @page.h1s.positive?
-        measure.h1s.positive?
-      elsif @page.paragraphs.positive?
-        measure.paragraphs >= (@page.paragraphs * DOMINANT_RATIO).ceil
-      else
-        measure.links < measure.text * LINK_HEAVY_RATIO
-      end
-    end
-
     def page_root?(node)
       %w[html body].include?(node.name)
     end
 
     def remove_guarded(document)
       document.css(GUARDED_SELECTORS.join(", ")).each do |node|
-        node.remove unless page_content_wrapper?(node)
+        node.remove unless @metrics.page_content_wrapper?(node)
       end
     end
 
@@ -196,7 +145,7 @@ module Results
       document.css("[id], [class], [data-testid], [aria-label]").each do |node|
         next if page_root?(node)
 
-        node.remove if boilerplate_identifier?(node) && !page_content_wrapper?(node)
+        node.remove if boilerplate_identifier?(node) && !@metrics.page_content_wrapper?(node)
       end
     end
 
@@ -227,9 +176,12 @@ module Results
 
     def ambiguous_units?(root, selector)
       units = root.css(selector).select { |unit| unit.ancestors(selector).empty? }
-      sizes = units.map { |unit| unit.xpath(".//text()").sum { |t| normalized_length(t.text) } }.reject(&:zero?)
+      sizes = units.each_with_object([]) do |unit, acc|
+        length = unit.xpath(".//text()").sum { |t| @metrics.normalized_length(t.text) }
+        acc << length unless length.zero?
+      end
       largest = sizes.max.to_i
-      sizes.count { |size| size >= largest * MIN_UNIT_RATIO } > 1
+      sizes.many? { |size| size >= largest * MIN_UNIT_RATIO }
     end
 
     # Nokogiri's Node#text concatenates text nodes with no separator, which glues
@@ -253,6 +205,84 @@ module Results
 
     def normalize_text(value)
       KeywordMatcher.normalize(value)
+    end
+
+    # Computes and caches per-subtree text and structural counts in a single pass.
+    class NodeMetrics
+      def initialize
+        @measures = {}
+        @page = Measure.new(text: 0, links: 0, paragraphs: 0, h1s: 0)
+      end
+
+      # One bottom-up pass; every later "how much of the page is this node?" is O(1).
+      def measure_page(document)
+        body = document.at_css("body")
+        @page = body ? measure(body) : Measure.new(text: 0, links: 0, paragraphs: 0, h1s: 0)
+      end
+
+      def normalized_length(value)
+        value.to_s.gsub(/[\s\u00a0]+/, " ").strip.length
+      end
+
+      # True for a wrapper that *is* the page (WebForms <form>, a content container that
+      # happens to be named `cookie-policy`): it dominates the text AND carries the page's
+      # headline or paragraphs. A big related-posts widget dominates a short page too, but
+      # it never contains the page headline.
+      def page_content_wrapper?(node)
+        record = @measures[node.pointer_id]
+        return false unless record && @page.text.positive?
+        return false if record.text < @page.text * DOMINANT_RATIO
+
+        sufficient_content_share?(record)
+      end
+
+      private
+
+      def measure(node)
+        totals = {
+          text: 0,
+          links: 0,
+          paragraphs: node.name == "p" ? 1 : 0,
+          h1s: node.name == "h1" ? 1 : 0
+        }
+        measure_children(node, totals)
+        @measures[node.pointer_id] = build_measure(node, totals)
+      end
+
+      def measure_children(node, totals)
+        node.children.each { |child| accumulate_child(child, totals) }
+      end
+
+      def accumulate_child(child, totals)
+        if child.text?
+          totals[:text] += normalized_length(child.text)
+        elsif child.element?
+          child_measure = measure(child)
+          totals[:text] += child_measure.text
+          totals[:links] += child_measure.links
+          totals[:paragraphs] += child_measure.paragraphs
+          totals[:h1s] += child_measure.h1s
+        end
+      end
+
+      def build_measure(node, totals)
+        Measure.new(
+          text: totals[:text],
+          links: node.name == "a" ? totals[:text] : totals[:links],
+          paragraphs: totals[:paragraphs],
+          h1s: totals[:h1s]
+        )
+      end
+
+      def sufficient_content_share?(record)
+        if @page.h1s.positive?
+          record.h1s.positive?
+        elsif @page.paragraphs.positive?
+          record.paragraphs >= (@page.paragraphs * DOMINANT_RATIO).ceil
+        else
+          record.links < record.text * LINK_HEAVY_RATIO
+        end
+      end
     end
   end
 end

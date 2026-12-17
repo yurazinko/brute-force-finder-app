@@ -17,18 +17,45 @@ type SegmentMenuOption = {
   symbol: string
 }
 
+const STAR_LEGEND_ITEMS = [
+  {
+    symbol: "folder-wildcard",
+    example: "/jobs/*",
+    explanation:
+      "Matches one page right inside /jobs (for example, /jobs/designer), but does not match deeper sub-pages like /jobs/designer/remote."
+  },
+  {
+    symbol: "deep-wildcard",
+    example: "/jobs/**",
+    explanation:
+      "Matches /jobs itself and any pages deeper underneath it, no matter how many levels down."
+  },
+  {
+    symbol: "prefix-wildcard",
+    example: "/eng*/roles",
+    explanation:
+      "The path name here must start with “eng” (like “engineering”), and the next part after it must still match “roles”."
+  },
+  {
+    symbol: "suffix-wildcard",
+    example: "/jobs/ruby*",
+    explanation:
+      "Matches links starting with /jobs/ruby (such as /jobs/ruby or /jobs/ruby-dev) as well as deeper links under that start."
+  }
+]
+
 const segmentMenuOptions = (isLast: boolean): SegmentMenuOption[] => {
   const options: SegmentMenuOption[] = [
     {
       mode: "exact",
-      title: "Only this exact name",
-      description: "Match only the text entered for this part of the address.",
+      title: "This exact word",
+      description: "Matches only this exact word in this part of the link.",
       symbol: "🔒",
     },
     {
       mode: "folder_wildcard",
-      title: "One page directly below",
-      description: "Allow exactly one page here.",
+      title: "Any single page here (*)",
+      description: "Matches one page or folder right at this spot, without going deeper.",
       symbol: "📃",
     },
   ]
@@ -36,24 +63,24 @@ const segmentMenuOptions = (isLast: boolean): SegmentMenuOption[] => {
   if (!isLast) {
     options.push({
       mode: "prefix_wildcard",
-      title: "A name beginning with this text",
-      description: "The name at this level must start with the text you enter.",
+      title: "Starts with this word (*)",
+      description: "This part must start with your word, and the next parts after it must still match.",
       symbol: "🔤",
     })
   }
 
   options.push({
     mode: "deep_wildcard",
-    title: "Anything further down",
-    description: "Allow any number of pages after this point, including none.",
-    symbol: "🌌",
+    title: "Everything below (**)",
+    description: "Matches here and any number of deeper pages underneath.",
+    symbol: "✨",
   })
 
   if (isLast) {
     options.push({
       mode: "suffix_wildcard",
-      title: "This page and everything below it",
-      description: "Match this address and any deeper addresses that start the same way.",
+      title: "Starts with this and anything deeper (*)",
+      description: "Matches links starting with this text, including deeper pages under it.",
       symbol: "🔤",
     })
   }
@@ -64,15 +91,15 @@ const segmentMenuOptions = (isLast: boolean): SegmentMenuOption[] => {
 const segmentDisplayLabel = (segment: Segment): string => {
   switch (segment.mode) {
     case "folder_wildcard":
-      return "One page"
+      return "Any single page (*)"
     case "prefix_wildcard":
-      return `Names beginning with ${segment.value || "this text"}`
+      return `Starts with “${segment.value || "item"}” (*)`
     case "deep_wildcard":
-      return "Anything further down"
+      return "Everything below (**)"
     case "suffix_wildcard":
-      return `${segment.value || "This page"} and everything below`
+      return `${segment.value || "item"}* and deeper`
     default:
-      return segment.value || "Choose a rule"
+      return segment.value || "Choose how this part matches"
   }
 }
 
@@ -429,24 +456,39 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
   }
 
   return (
-    <div className="space-y-6 font-sans">
-      <div className="bg-breeze-view p-4 shadow-sm border border-breeze-border rounded-xl space-y-4">
-        <div className="flex items-center justify-between border-b border-breeze-border/60 pb-3">
-          <div>
-            <h2 className="text-xs font-bold text-breeze-muted uppercase tracking-wider flex items-center gap-1.5">
-              <span>🛤️</span>
-              <span>Saved URL rules</span>
-            </h2>
-            <p className="text-[11px] text-breeze-muted mt-0.5">
-              With no rules, every page on <strong>{targetDomain}</strong> is eligible.
-              <span className="block mt-1">
-                Examples: <code className="mx-1">/jobs/*</code> means any one page inside jobs;
-                <code className="mx-1">/jobs/**</code> means anything below jobs, no matter how deep;
-                <code className="mx-1">/remote/jobs*</code> means jobs and any deeper address that starts the same way.
-              </span>
-            </p>
-          </div>
-          <span className="bg-breeze-accent/15 text-breeze-accent border border-breeze-accent/20 text-xs font-mono font-bold px-2.5 py-0.5 rounded-full">
+    <div className="space-y-4 font-sans">
+      <div className="bg-breeze-view/70 px-3.5 py-3 border border-breeze-border/70 rounded-xl space-y-2">
+        <p className="text-[11px] text-breeze-muted leading-relaxed">
+          A URL rule filters which links on <strong>{targetDomain}</strong> are eligible. With no rules, every link on this site is allowed. See more examples below:
+        </p>
+
+        <div
+          aria-label="Star rules guide"
+          className="grid grid-cols-1 sm:grid-cols-2 gap-1.5"
+        >
+          {STAR_LEGEND_ITEMS.map((item) => (
+            <div
+              key={item.symbol}
+              className="h-full bg-breeze-bg/70 border border-breeze-border/50 rounded-md px-2.5 py-1.5 text-[10px] font-sans flex items-start gap-2.5"
+            >
+              <code className="w-24 sm:w-20 shrink-0 text-center px-1.5 py-0.5 rounded bg-breeze-bg text-breeze-accent font-mono text-[10px] mt-0.5 truncate">
+                {item.example}
+              </code>
+              <p className="flex-1 min-w-0 text-breeze-muted leading-snug">
+                {item.explanation}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-breeze-view p-4 shadow-sm border border-breeze-border rounded-xl space-y-3">
+        <div className="flex items-center justify-between border-b border-breeze-border/60 pb-2.5">
+          <h2 className="text-xs font-bold text-breeze-muted uppercase tracking-wider flex items-center gap-1.5">
+            <span>🛤️</span>
+            <span>Saved URL rules for <strong>{targetDomain}</strong></span>
+          </h2>
+          <span className="bg-breeze-accent/15 text-breeze-accent border border-breeze-accent/20 text-xs font-mono font-bold px-2.5 py-0.5 rounded-full shrink-0">
             {patterns.length}
           </span>
         </div>
@@ -485,12 +527,12 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                               if (event.key === "Escape") cancelPatternEdit()
                             }}
                           />
-                          <p className="text-[10px] font-sans text-breeze-muted">Edit the address directly, or choose a rule for each part below. Changes stay in sync.</p>
+                          <p className="text-[10px] font-sans text-breeze-muted">Edit the link directly, or pick a rule for each part below. Both stay in sync.</p>
                           {patternEditError && <p role="alert" className="text-[10px] font-sans text-red-400">{patternEditError}</p>}
                         </div>
 
                         <div className="space-y-1.5">
-                          <label className="block text-[10px] font-sans font-semibold uppercase tracking-wider text-breeze-muted">Edit each part of the address</label>
+                          <label className="block text-[10px] font-sans font-semibold uppercase tracking-wider text-breeze-muted">Parts of the web address</label>
                           <div className="flex flex-wrap items-center gap-1.5 p-2.5 bg-breeze-view rounded-lg border border-breeze-border/60 font-mono text-xs">
                             {editingSegments.map((segment, index) => {
                               const isLast = index === editingSegments.length - 1
@@ -528,17 +570,17 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                                         data-testid={`edit-path-part-menu-${index}`}
                                         aria-label={`Rules for address part ${index + 1}`}
                                         className="absolute left-0 top-full mt-1 z-50 bg-breeze-view border border-breeze-border rounded-lg shadow-2xl py-1 text-[11px] font-sans"
-                                        style={{ width: "320px" }}
+                                        style={{ width: "330px" }}
                                       >
                                         <div className="px-3 py-2 border-b border-breeze-border/40 bg-breeze-bg/40 space-y-1.5">
-                                          <p className="text-[10px] font-semibold text-breeze-text">What should match here?</p>
+                                          <p className="text-[10px] font-semibold text-breeze-text">Type a word or paste a full link</p>
                                           <div className="flex items-center gap-1.5">
                                             <input
                                               id={inputId}
                                               data-testid={`edit-path-part-input-${index}`}
                                               aria-label={`Address part ${index + 1} name`}
                                               type="text"
-                                              placeholder="Type a name or paste a full URL..."
+                                              placeholder="e.g. jobs or full link..."
                                               defaultValue={segment.mode === "exact" ? segment.value : ""}
                                               onKeyDown={(event) => {
                                                 if (event.key === "Enter") {
@@ -557,7 +599,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                                                 if (input) handleEditSegmentInput(index, input.value)
                                               }}
                                               className="px-3 py-1.5 bg-breeze-accent text-white font-bold rounded hover:opacity-95 transition shrink-0 text-xs"
-                                            >Use this name</button>
+                                            >Use word</button>
                                           </div>
                                         </div>
                                         {segmentMenuOptions(isLast).map((option) => (
@@ -586,7 +628,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                                             setActiveEditDropdownIndex(null)
                                           }}
                                           className="w-full text-left px-3 py-2 hover:bg-red-500/20 text-red-400 border-t border-breeze-border/40"
-                                        >Stop matching after this part</button>
+                                        >Stop here (remove parts after this)</button>
                                       </div>
                                     )}
                                   </div>
@@ -597,7 +639,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                               type="button"
                               onClick={() => updateEditingSegments(appendPatternSegment(editingSegments))}
                               className="shrink-0 w-8 h-8 rounded-lg bg-breeze-bg hover:bg-breeze-accent/20 text-breeze-accent border border-breeze-border flex items-center justify-center font-bold text-sm shadow-2xs transition"
-                              title="Add another part of the address"
+                              title="Add another part after /"
                             >+</button>
                           </div>
                         </div>
@@ -746,7 +788,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-breeze-text">Add a URL rule:</label>
               <p className="text-[11px] text-breeze-muted">
-                Choose a part of the address to change how it matches, type a name, or paste a full URL.
+                Click any part of the address to pick how it matches, type a word, or paste a full link.
               </p>
 
               <div className="flex flex-wrap items-center gap-1.5 p-3.5 bg-breeze-bg rounded-lg border border-breeze-border font-mono text-xs">
@@ -787,17 +829,17 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                             data-testid={`path-part-menu-${index}`}
                             aria-label={`Rules for address part ${index + 1}`}
                             className="absolute left-0 top-full mt-1 z-50 bg-breeze-view border border-breeze-border rounded-lg shadow-2xl py-1 text-[11px] font-sans"
-                            style={{ width: "340px" }}
+                            style={{ width: "350px" }}
                           >
                             <div className="p-2.5 border-b border-breeze-border/40 bg-breeze-bg/40 space-y-1.5" onClick={(e) => e.stopPropagation()}>
-                              <p className="text-[10px] font-semibold text-breeze-text">What should match here?</p>
+                              <p className="text-[10px] font-semibold text-breeze-text">Type a word or paste a full link</p>
                               <div className="flex items-center gap-1.5">
                                 <input
                                   id={inputId}
                                   data-testid={`path-part-input-${index}`}
                                   aria-label={`Address part ${index + 1} name`}
                                   type="text"
-                                  placeholder="Type a name or paste a full URL..."
+                                  placeholder="e.g. jobs or full link..."
                                   defaultValue={segment.mode === "exact" ? segment.value : ""}
                                   onKeyDown={(e) => {
                                     if (e.key === "Enter") {
@@ -819,10 +861,10 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                                   }}
                                   className="px-3 py-1.5 bg-breeze-accent text-white font-bold rounded hover:opacity-95 transition cursor-pointer shrink-0 text-xs"
                                 >
-                                  Use this name
+                                  Use word
                                 </button>
                               </div>
-                              <div className="text-[9px] text-breeze-muted">Press Enter or choose “Use this name”. You can also paste a full URL.</div>
+                              <div className="text-[9px] text-breeze-muted">Press Enter or click “Use word”. You can also paste a full URL.</div>
                             </div>
 
                             {segmentMenuOptions(isLast).map((option) => (
@@ -850,7 +892,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                               onClick={() => handleCutFromHere(index)}
                               className="w-full text-left px-3 py-2 hover:bg-red-500/20 text-red-400 border-t border-breeze-border/40 cursor-pointer"
                             >
-                              Stop matching after this part
+                              Stop here (remove parts after this)
                             </button>
                           </div>
                         )}
@@ -863,7 +905,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                   type="button"
                   onClick={handleAddSegment}
                   className="shrink-0 w-8 h-8 rounded-lg bg-breeze-view hover:bg-breeze-accent/20 text-breeze-accent border border-breeze-border flex items-center justify-center font-bold text-sm shadow-2xs transition cursor-pointer ml-1"
-                  title="Add another part of the address"
+                  title="Add another part after /"
                 >
                   +
                 </button>
