@@ -75,6 +75,36 @@ RSpec.describe Results::BatchPersister, type: :service do
       end
     end
 
+    context "when persisting target match metadata" do
+      let(:target) { create(:target, category: create(:category, user: user), domain: "remotive.com") }
+      let(:prompt) do
+        create(:prompt, search: search, target: target, full_query_text: "site:remotive.com ruby")
+      end
+      let(:result_url) do
+        "https://remotive.com/remote/jobs/software-development/senior-full-stack-software-developer-6923232"
+      end
+      let(:result_records) do
+        [
+          {
+            url: result_url,
+            url_hash: Digest::SHA256.hexdigest(result_url),
+            title: "Senior Full Stack Software Developer",
+            content: "Ruby and Rails position",
+            engine: "Integration test",
+            relevance_score: 90,
+            target_pattern: "/remote/jobs*"
+          }
+        ]
+      end
+
+      it "returns target domain and matched pattern with persisted results for card rendering" do
+        persisted_result = subject.fetch(:persisted_results).sole
+
+        expect(persisted_result.target_domain).to eq("remotive.com")
+        expect(persisted_result.target_pattern).to eq("/remote/jobs*")
+      end
+    end
+
     context "when processing new valid records" do
       let(:result_records) { valid_records }
 

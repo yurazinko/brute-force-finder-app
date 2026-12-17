@@ -1,8 +1,13 @@
-export type SegmentMode = "exact" | "folder_wildcard" | "suffix_wildcard"
+export type SegmentMode = "exact" | "folder_wildcard" | "prefix_wildcard" | "deep_wildcard" | "suffix_wildcard"
 
 export interface Segment {
   mode: SegmentMode
   value: string
+}
+
+export interface ParsedSource {
+  domain: string
+  patterns: string[]
 }
 
 export interface Pattern {

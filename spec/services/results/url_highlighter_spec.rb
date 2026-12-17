@@ -69,6 +69,37 @@ RSpec.describe Results::UrlHighlighter, type: :service do
       end
     end
 
+    context "when the persisted result contains the matched target pattern" do
+      let!(:remotive_target) do
+        Target.create!(category: category, name: "Remotive", domain: "remotive.com")
+      end
+      let!(:unrelated_pattern) do
+        TargetPattern.create!(target: remotive_target, path_pattern: "/remote/other*", is_active: true)
+      end
+      let(:remotive_url) do
+        "https://remotive.com/remote/jobs/software-development/senior-full-stack-software-developer-6923232"
+      end
+      let(:result) do
+        Result.create!(
+          search: search,
+          url: remotive_url,
+          url_hash: Digest::SHA256.hexdigest(remotive_url),
+          title: "Senior Full Stack Software Developer",
+          target: remotive_target,
+          target_domain: "remotive.com",
+          target_pattern: "/remote/jobs*"
+        )
+      end
+
+      it "highlights the backend-matched pattern instead of reselecting a target pattern by domain" do
+        output = subject
+
+        expect(output).to include('<span class="text-breeze-text font-bold">remotive.com</span>')
+        expect(output).to include('<span class="text-indigo-400 font-semibold">/remote/jobs/software-development/')
+        expect(output).to include("senior-full-stack-software-developer-6923232")
+      end
+    end
+
     context "when path matches a static substring pattern" do
       let!(:pattern) do
         TargetPattern.create!(

@@ -1,10 +1,80 @@
 import React, { useState, useRef, useEffect } from "react"
 import { Pattern, Segment, SegmentMode, PathBuilderProps } from "./types"
 import {
+  appendPatternSegment,
+  describePattern,
+  normalizePatternSegments,
   parsePatternSegments,
+  parseSegmentInput,
   serializePatternSegments,
   triggerFlash
 } from "./utils/patternUtils"
+
+type SegmentMenuOption = {
+  mode: SegmentMode
+  title: string
+  description: string
+  symbol: string
+}
+
+const segmentMenuOptions = (isLast: boolean): SegmentMenuOption[] => {
+  const options: SegmentMenuOption[] = [
+    {
+      mode: "exact",
+      title: "Only this exact name",
+      description: "Match only the text entered for this part of the address.",
+      symbol: "🔒",
+    },
+    {
+      mode: "folder_wildcard",
+      title: "One page directly below",
+      description: "Allow exactly one page here.",
+      symbol: "📃",
+    },
+  ]
+
+  if (!isLast) {
+    options.push({
+      mode: "prefix_wildcard",
+      title: "A name beginning with this text",
+      description: "The name at this level must start with the text you enter.",
+      symbol: "🔤",
+    })
+  }
+
+  options.push({
+    mode: "deep_wildcard",
+    title: "Anything further down",
+    description: "Allow any number of pages after this point, including none.",
+    symbol: "🌌",
+  })
+
+  if (isLast) {
+    options.push({
+      mode: "suffix_wildcard",
+      title: "This page and everything below it",
+      description: "Match this address and any deeper addresses that start the same way.",
+      symbol: "🔤",
+    })
+  }
+
+  return options
+}
+
+const segmentDisplayLabel = (segment: Segment): string => {
+  switch (segment.mode) {
+    case "folder_wildcard":
+      return "One page"
+    case "prefix_wildcard":
+      return `Names beginning with ${segment.value || "this text"}`
+    case "deep_wildcard":
+      return "Anything further down"
+    case "suffix_wildcard":
+      return `${segment.value || "This page"} and everything below`
+    default:
+      return segment.value || "Choose a rule"
+  }
+}
 
 export const PatternBuilder: React.FC<PathBuilderProps> = ({
   targetDomain,
@@ -57,18 +127,18 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
   }, [])
 
   const computePatternString = (segs: Segment[]): string => {
-    const parts = segs.map((seg) => {
-      if (seg.mode === "exact") return seg.value || "new"
-      if (seg.mode === "folder_wildcard") return "*"
-      if (seg.mode === "suffix_wildcard") {
-        const baseVal = seg.value === "new" || !seg.value ? "item" : seg.value
-        return `${baseVal}*`
+    const normalizedSegments = segs.map((segment) => {
+      if (segment.mode === "exact" && !segment.value) return { ...segment, value: "new" }
+      if (
+        (segment.mode === "prefix_wildcard" || segment.mode === "suffix_wildcard") &&
+        !segment.value
+      ) {
+        return { ...segment, value: "item" }
       }
-      return seg.value
+      return segment
     })
-    let res = "/" + parts.join("/")
-    if (res.endsWith("/*/*")) res = res.replace("/*/*", "/*")
-    return res
+
+    return serializePatternSegments(normalizedSegments)
   }
 
   const currentPatternString = computePatternString(segments)
@@ -83,12 +153,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
     )
   }
 
-  const getInterpretationText = (pattern: string) => {
-    if (pattern.includes("*")) {
-      return `Will dynamically match any URL starting or matching with pattern structure: ${pattern}`
-    }
-    return `Will match exact path: ${pattern}`
-  }
+  const getInterpretationText = (pattern: string) => describePattern(pattern)
 
   const handleOpenAccordion = () => {
     if (resultUrl && resultUrl.trim() !== "") {
@@ -107,19 +172,19 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
   }
 
   const handleAddSegment = () => {
-    setSegments([...segments, { mode: "exact", value: "new" }])
+    setSegments(appendPatternSegment(segments))
     setActiveDropdownIndex(null)
   }
 
   const handleCutFromHere = (index: number) => {
-    setSegments(segments.slice(0, index + 1))
+    setSegments(normalizePatternSegments(segments.slice(0, index + 1)))
     setActiveDropdownIndex(null)
   }
 
   const handleSetMode = (index: number, mode: SegmentMode) => {
     const updated = [...segments]
     updated[index].mode = mode
-    setSegments(updated)
+    setSegments(normalizePatternSegments(updated))
     setActiveDropdownIndex(null)
   }
 
@@ -139,8 +204,8 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
     }
 
     const updated = [...segments]
-    updated[index] = { mode: "exact", value: val }
-    setSegments(updated)
+    updated[index] = parseSegmentInput(val, index === segments.length - 1)
+    setSegments(normalizePatternSegments(updated))
     setActiveDropdownIndex(null)
   }
 
@@ -219,7 +284,8 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
   }
 
   const updateEditingSegments = (nextSegments: Segment[]) => {
-    const safeSegments = nextSegments.length ? nextSegments : [{ mode: "exact" as const, value: "" }]
+    const segmentsWithFallback = nextSegments.length ? nextSegments : [{ mode: "exact" as const, value: "" }]
+    const safeSegments = normalizePatternSegments(segmentsWithFallback)
     setEditingSegments(safeSegments)
     setEditingValue(serializePatternSegments(safeSegments))
     setPatternEditError("")
@@ -228,8 +294,11 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
   const handleEditSegmentMode = (index: number, mode: SegmentMode) => {
     const nextSegments = editingSegments.map((segment, segmentIndex) => {
       if (segmentIndex !== index) return segment
-      const value =
-        mode === "exact" && segment.mode === "folder_wildcard" && !segment.value ? "new" : segment.value
+      const isWildcardWithoutValue =
+        segment.mode === "folder_wildcard" ||
+        segment.mode === "prefix_wildcard" ||
+        segment.mode === "deep_wildcard"
+      const value = mode === "exact" && isWildcardWithoutValue && !segment.value ? "new" : segment.value
       return { ...segment, mode, value }
     })
     updateEditingSegments(nextSegments)
@@ -255,7 +324,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
     }
 
     const nextSegments = editingSegments.map((segment, segmentIndex) =>
-      segmentIndex === index ? { mode: "exact" as const, value } : segment
+      segmentIndex === index ? parseSegmentInput(value, index === editingSegments.length - 1) : segment
     )
     updateEditingSegments(nextSegments)
     setActiveEditDropdownIndex(null)
@@ -366,10 +435,15 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
           <div>
             <h2 className="text-xs font-bold text-breeze-muted uppercase tracking-wider flex items-center gap-1.5">
               <span>🛤️</span>
-              <span>Configured URL Path Patterns</span>
+              <span>Saved URL rules</span>
             </h2>
             <p className="text-[11px] text-breeze-muted mt-0.5">
-              If no patterns are added, all paths under <strong>{targetDomain}</strong> are accepted.
+              With no rules, every page on <strong>{targetDomain}</strong> is eligible.
+              <span className="block mt-1">
+                Examples: <code className="mx-1">/jobs/*</code> means any one page inside jobs;
+                <code className="mx-1">/jobs/**</code> means anything below jobs, no matter how deep;
+                <code className="mx-1">/remote/jobs*</code> means jobs and any deeper address that starts the same way.
+              </span>
             </p>
           </div>
           <span className="bg-breeze-accent/15 text-breeze-accent border border-breeze-accent/20 text-xs font-mono font-bold px-2.5 py-0.5 rounded-full">
@@ -390,7 +464,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                     {isEditing ? (
                       <>
                         <div className="space-y-1.5">
-                          <label className="block text-[10px] font-sans font-semibold uppercase tracking-wider text-breeze-muted">Pattern text (editable)</label>
+                          <label className="block text-[10px] font-sans font-semibold uppercase tracking-wider text-breeze-muted">URL rule (editable)</label>
                           <input
                             type="text"
                             value={editingValue}
@@ -402,7 +476,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                             }}
                             className="w-full text-xs font-mono bg-breeze-view text-breeze-text px-2.5 py-2 rounded border border-breeze-accent outline-none font-sans"
                             autoFocus
-                            aria-label={`Edit pattern text ${pattern.path_pattern}`}
+                            aria-label={`Edit URL rule ${pattern.path_pattern}`}
                             onKeyDown={(event) => {
                               if (event.key === "Enter") {
                                 event.preventDefault()
@@ -411,44 +485,60 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                               if (event.key === "Escape") cancelPatternEdit()
                             }}
                           />
-                          <p className="text-[10px] font-sans text-breeze-muted">Edit the path directly, or use the segment controls below. Changes are synchronized.</p>
+                          <p className="text-[10px] font-sans text-breeze-muted">Edit the address directly, or choose a rule for each part below. Changes stay in sync.</p>
                           {patternEditError && <p role="alert" className="text-[10px] font-sans text-red-400">{patternEditError}</p>}
                         </div>
 
                         <div className="space-y-1.5">
-                          <label className="block text-[10px] font-sans font-semibold uppercase tracking-wider text-breeze-muted">Edit by segments</label>
+                          <label className="block text-[10px] font-sans font-semibold uppercase tracking-wider text-breeze-muted">Edit each part of the address</label>
                           <div className="flex flex-wrap items-center gap-1.5 p-2.5 bg-breeze-view rounded-lg border border-breeze-border/60 font-mono text-xs">
                             {editingSegments.map((segment, index) => {
                               const isLast = index === editingSegments.length - 1
                               const isOpen = activeEditDropdownIndex === index
-                              let labelText = segment.value || "segment"
-                              if (segment.mode === "folder_wildcard") labelText = "✨ Any value"
-                              if (segment.mode === "suffix_wildcard") labelText = `${segment.value || "item"}* (starts with)`
+                              const labelText = segmentDisplayLabel(segment)
+                              const menuId = `edit-path-part-menu-${String(pattern.id)}-${index}`
                               const inputId = `pattern-edit-segment-${String(pattern.id)}-${index}`
 
                               return (
                                 <React.Fragment key={`${String(pattern.id)}-${index}`}>
                                   <span className="text-breeze-muted shrink-0">/</span>
-                                  <div className="relative inline-block" ref={isOpen ? editingDropdownRef : null}>
+                                  <div
+                                    className="relative inline-block"
+                                    ref={isOpen ? editingDropdownRef : null}
+                                    onMouseDown={(event) => event.stopPropagation()}
+                                  >
                                     <button
                                       type="button"
                                       onClick={() => setActiveEditDropdownIndex(isOpen ? null : index)}
                                       className="px-2.5 py-1.5 rounded bg-breeze-bg hover:bg-breeze-border/40 text-breeze-text border border-breeze-border transition flex items-center gap-2 shadow-2xs font-semibold truncate min-w-[90px] max-w-[200px]"
                                       title={labelText}
+                                      aria-label={`Choose a rule for address part ${index + 1}: ${labelText}`}
                                       aria-expanded={isOpen}
+                                      aria-haspopup="true"
+                                      aria-controls={menuId}
+                                      data-testid={`edit-path-part-trigger-${index}`}
                                     >
                                       <span className="truncate">{labelText}</span>
                                       <span className="text-[10px] text-breeze-muted shrink-0">▼</span>
                                     </button>
 
                                     {isOpen && (
-                                      <div className="absolute left-0 top-full mt-1 z-50 bg-breeze-view border border-breeze-border rounded-lg shadow-2xl py-1 text-[11px] font-sans" style={{ width: "300px" }}>
-                                        <div className="p-2.5 border-b border-breeze-border/40 bg-breeze-bg/40 space-y-1.5">
+                                      <div
+                                        id={menuId}
+                                        data-testid={`edit-path-part-menu-${index}`}
+                                        aria-label={`Rules for address part ${index + 1}`}
+                                        className="absolute left-0 top-full mt-1 z-50 bg-breeze-view border border-breeze-border rounded-lg shadow-2xl py-1 text-[11px] font-sans"
+                                        style={{ width: "320px" }}
+                                      >
+                                        <div className="px-3 py-2 border-b border-breeze-border/40 bg-breeze-bg/40 space-y-1.5">
+                                          <p className="text-[10px] font-semibold text-breeze-text">What should match here?</p>
                                           <div className="flex items-center gap-1.5">
                                             <input
                                               id={inputId}
+                                              data-testid={`edit-path-part-input-${index}`}
+                                              aria-label={`Address part ${index + 1} name`}
                                               type="text"
-                                              placeholder="Segment text or full URL..."
+                                              placeholder="Type a name or paste a full URL..."
                                               defaultValue={segment.mode === "exact" ? segment.value : ""}
                                               onKeyDown={(event) => {
                                                 if (event.key === "Enter") {
@@ -461,25 +551,42 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                                             />
                                             <button
                                               type="button"
+                                              data-testid={`edit-path-part-apply-${index}`}
                                               onClick={() => {
                                                 const input = document.getElementById(inputId) as HTMLInputElement | null
                                                 if (input) handleEditSegmentInput(index, input.value)
                                               }}
                                               className="px-3 py-1.5 bg-breeze-accent text-white font-bold rounded hover:opacity-95 transition shrink-0 text-xs"
-                                            >Apply</button>
+                                            >Use this name</button>
                                           </div>
                                         </div>
-                                        <button type="button" onClick={() => handleEditSegmentMode(index, "exact")} className="w-full text-left px-3 py-2 hover:bg-breeze-accent/20 text-breeze-text font-semibold truncate">🔒 Exact match</button>
-                                        <button type="button" onClick={() => handleEditSegmentMode(index, "folder_wildcard")} className="w-full text-left px-3 py-2 hover:bg-breeze-accent/20 text-breeze-accent truncate">✨ Any value</button>
-                                        {isLast && <button type="button" onClick={() => handleEditSegmentMode(index, "suffix_wildcard")} className="w-full text-left px-3 py-2 hover:bg-breeze-accent/20 text-breeze-accent truncate">🔤 Starts with this text</button>}
+                                        {segmentMenuOptions(isLast).map((option) => (
+                                          <button
+                                            key={option.mode}
+                                            type="button"
+                                            data-testid={`edit-path-part-mode-${index}-${option.mode}`}
+                                            aria-label={`${option.title}. ${option.description}`}
+                                            onClick={() => handleEditSegmentMode(index, option.mode)}
+                                            className="w-full text-left px-3 py-2 hover:bg-breeze-accent/20 text-breeze-text transition"
+                                          >
+                                            <span className="flex items-center gap-2 font-semibold">
+                                              <span aria-hidden="true">{option.symbol}</span>
+                                              <span>{option.title}</span>
+                                            </span>
+                                            <span className="block pl-6 text-[10px] text-breeze-muted">
+                                              {option.description}
+                                            </span>
+                                          </button>
+                                        ))}
                                         <button
                                           type="button"
+                                          data-testid={`edit-path-part-cut-${index}`}
                                           onClick={() => {
                                             updateEditingSegments(editingSegments.slice(0, index + 1))
                                             setActiveEditDropdownIndex(null)
                                           }}
-                                          className="w-full text-left px-3 py-2 hover:bg-red-500/20 text-red-400 truncate border-t border-breeze-border/40"
-                                        >🛑 Cut path from here</button>
+                                          className="w-full text-left px-3 py-2 hover:bg-red-500/20 text-red-400 border-t border-breeze-border/40"
+                                        >Stop matching after this part</button>
                                       </div>
                                     )}
                                   </div>
@@ -488,9 +595,9 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                             })}
                             <button
                               type="button"
-                              onClick={() => updateEditingSegments([...editingSegments, { mode: "exact", value: "new" }])}
+                              onClick={() => updateEditingSegments(appendPatternSegment(editingSegments))}
                               className="shrink-0 w-8 h-8 rounded-lg bg-breeze-bg hover:bg-breeze-accent/20 text-breeze-accent border border-breeze-border flex items-center justify-center font-bold text-sm shadow-2xs transition"
-                              title="Add path segment"
+                              title="Add another part of the address"
                             >+</button>
                           </div>
                         </div>
@@ -552,7 +659,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
             })
           ) : (
             <div className="text-center py-4 bg-breeze-bg/40 rounded-lg border border-dashed border-breeze-border/60 text-xs text-breeze-muted italic">
-              No custom path patterns configured yet.
+              No custom URL rules configured yet.
             </div>
           )}
         </div>
@@ -566,7 +673,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
             className="w-full py-3 px-4 bg-breeze-view hover:bg-breeze-border/30 border border-dashed border-breeze-border rounded-xl text-xs font-bold text-breeze-accent flex items-center justify-center gap-2 transition cursor-pointer shadow-2xs"
           >
             <span className="text-sm">+</span>
-            <span>Add New Pattern</span>
+            <span>Add URL rule</span>
           </button>
         ) : (
           <form
@@ -637,9 +744,9 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
             )}
 
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-breeze-text">Add New Path Pattern:</label>
+              <label className="block text-xs font-semibold text-breeze-text">Add a URL rule:</label>
               <p className="text-[11px] text-breeze-muted">
-                Click segments to configure matching rules, type custom text, or paste a full URL to auto-fill.
+                Choose a part of the address to change how it matches, type a name, or paste a full URL.
               </p>
 
               <div className="flex flex-wrap items-center gap-1.5 p-3.5 bg-breeze-bg rounded-lg border border-breeze-border font-mono text-xs">
@@ -647,21 +754,28 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                   const isLast = index === segments.length - 1
                   const isOpen = activeDropdownIndex === index
 
-                  let labelText = segment.value || "segment"
-                  if (segment.mode === "folder_wildcard") labelText = "✨ Any value"
-                  if (segment.mode === "suffix_wildcard") labelText = `${segment.value || "item"}... (starts with)`
-
+                  const labelText = segmentDisplayLabel(segment)
                   const inputId = `dropdown-input-${index}`
+                  const menuId = `path-part-menu-${index}`
 
                   return (
                     <React.Fragment key={index}>
                       <span className="text-breeze-muted shrink-0">/</span>
-                      <div className="relative inline-block segment-container" ref={isOpen ? dropdownRef : null}>
+                      <div
+                        className="relative inline-block segment-container"
+                        ref={isOpen ? dropdownRef : null}
+                        onMouseDown={(event) => event.stopPropagation()}
+                      >
                         <button
                           type="button"
                           onClick={() => setActiveDropdownIndex(isOpen ? null : index)}
                           className="px-2.5 py-1.5 rounded bg-breeze-view hover:bg-breeze-border/40 text-breeze-text border border-breeze-border transition flex items-center justify-between gap-2 shadow-2xs font-semibold truncate min-w-[90px] max-w-[200px]"
                           title={labelText}
+                          aria-label={`Choose a rule for address part ${index + 1}: ${labelText}`}
+                          aria-expanded={isOpen}
+                          aria-haspopup="true"
+                          aria-controls={menuId}
+                          data-testid={`path-part-trigger-${index}`}
                         >
                           <span className="truncate">{labelText}</span>
                           <span className="text-[10px] text-breeze-muted shrink-0">▼</span>
@@ -669,15 +783,21 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
 
                         {isOpen && (
                           <div
+                            id={menuId}
+                            data-testid={`path-part-menu-${index}`}
+                            aria-label={`Rules for address part ${index + 1}`}
                             className="absolute left-0 top-full mt-1 z-50 bg-breeze-view border border-breeze-border rounded-lg shadow-2xl py-1 text-[11px] font-sans"
                             style={{ width: "340px" }}
                           >
                             <div className="p-2.5 border-b border-breeze-border/40 bg-breeze-bg/40 space-y-1.5" onClick={(e) => e.stopPropagation()}>
+                              <p className="text-[10px] font-semibold text-breeze-text">What should match here?</p>
                               <div className="flex items-center gap-1.5">
                                 <input
                                   id={inputId}
+                                  data-testid={`path-part-input-${index}`}
+                                  aria-label={`Address part ${index + 1} name`}
                                   type="text"
-                                  placeholder="Type value or paste URL..."
+                                  placeholder="Type a name or paste a full URL..."
                                   defaultValue={segment.mode === "exact" ? segment.value : ""}
                                   onKeyDown={(e) => {
                                     if (e.key === "Enter") {
@@ -690,6 +810,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                                 />
                                 <button
                                   type="button"
+                                  data-testid={`path-part-apply-${index}`}
                                   onClick={() => {
                                     const inputEl = document.getElementById(inputId) as HTMLInputElement
                                     if (inputEl) {
@@ -698,43 +819,38 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                                   }}
                                   className="px-3 py-1.5 bg-breeze-accent text-white font-bold rounded hover:opacity-95 transition cursor-pointer shrink-0 text-xs"
                                 >
-                                  Add
+                                  Use this name
                                 </button>
                               </div>
-                              <div className="text-[9px] text-breeze-muted">Press Enter, click Add, or paste full URL</div>
+                              <div className="text-[9px] text-breeze-muted">Press Enter or choose “Use this name”. You can also paste a full URL.</div>
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => handleSetMode(index, "exact")}
-                              className="w-full text-left px-3 py-2 hover:bg-breeze-accent/20 text-breeze-text font-semibold truncate cursor-pointer"
-                            >
-                              🔒 Exact match
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSetMode(index, "folder_wildcard")}
-                              className="w-full text-left px-3 py-2 hover:bg-breeze-accent/20 text-breeze-accent truncate cursor-pointer"
-                            >
-                              ✨ Any value
-                            </button>
-
-                            {isLast && (
+                            {segmentMenuOptions(isLast).map((option) => (
                               <button
+                                key={option.mode}
                                 type="button"
-                                onClick={() => handleSetMode(index, "suffix_wildcard")}
-                                className="w-full text-left px-3 py-2 hover:bg-breeze-accent/20 text-breeze-accent truncate cursor-pointer"
+                                data-testid={`path-part-mode-${index}-${option.mode}`}
+                                aria-label={`${option.title}. ${option.description}`}
+                                onClick={() => handleSetMode(index, option.mode)}
+                                className="w-full text-left px-3 py-2 hover:bg-breeze-accent/20 text-breeze-text transition cursor-pointer"
                               >
-                                🔤 Starts with this text
+                                <span className="flex items-center gap-2 font-semibold">
+                                  <span aria-hidden="true">{option.symbol}</span>
+                                  <span>{option.title}</span>
+                                </span>
+                                <span className="block pl-6 text-[10px] text-breeze-muted">
+                                  {option.description}
+                                </span>
                               </button>
-                            )}
+                            ))}
 
                             <button
                               type="button"
+                              data-testid={`path-part-cut-${index}`}
                               onClick={() => handleCutFromHere(index)}
-                              className="w-full text-left px-3 py-2 hover:bg-red-500/20 text-red-400 truncate border-t border-breeze-border/40 cursor-pointer"
+                              className="w-full text-left px-3 py-2 hover:bg-red-500/20 text-red-400 border-t border-breeze-border/40 cursor-pointer"
                             >
-                              🛑 Cut path from here
+                              Stop matching after this part
                             </button>
                           </div>
                         )}
@@ -747,17 +863,17 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                   type="button"
                   onClick={handleAddSegment}
                   className="shrink-0 w-8 h-8 rounded-lg bg-breeze-view hover:bg-breeze-accent/20 text-breeze-accent border border-breeze-border flex items-center justify-center font-bold text-sm shadow-2xs transition cursor-pointer ml-1"
-                  title="Add path segment"
+                  title="Add another part of the address"
                 >
                   +
                 </button>
               </div>
 
-              {/* Human Interpretation */}
+              {/* Plain-language explanation */}
               <div className="p-3 bg-blue-500/10 border border-blue-500/30 rounded-lg text-xs text-blue-300 flex items-start gap-2 mt-2">
                 <span>💡</span>
                 <div>
-                  <span className="font-bold">Human Interpretation:</span>
+                  <span className="font-bold">What this will match:</span>
                   <p className="font-mono text-[11px] mt-0.5 text-blue-200">
                     {getInterpretationText(currentPatternString)}
                   </p>
@@ -779,7 +895,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
                 disabled={isSubmitting}
                 className="py-2 px-5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs rounded-lg shadow-sm transition cursor-pointer disabled:opacity-50"
               >
-                {isSubmitting ? "Saving..." : "Save Pattern"}
+                {isSubmitting ? "Saving..." : "Save URL rule"}
               </button>
             </div>
           </form>

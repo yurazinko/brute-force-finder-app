@@ -96,6 +96,25 @@ RSpec.describe Results::UrlMatcher, type: :service do
         end
       end
 
+      context "with a trailing suffix wildcard" do
+        before do
+          TargetPattern.create!(target: target, path_pattern: "/remote/jobs*", is_active: true)
+        end
+
+        it "matches nested pages below a path prefix that starts with the configured text" do
+          url = "https://github.com/remote/jobs/software-development/senior-full-stack-software-developer-6923232"
+
+          expect(described_class.matches?(url, target)).to be(true)
+          expect(described_class.matched_pattern(url, target)&.path_pattern).to eq("/remote/jobs*")
+        end
+
+        it "does not match paths that do not start with the configured suffix text" do
+          url = "https://github.com/remote/job/software-development/senior-full-stack-software-developer-6923232"
+
+          expect(described_class.matches?(url, target)).to be(false)
+        end
+      end
+
       context "with multi-wildcard patterns (e.g. /*/jobs/*)" do
         before do
           TargetPattern.create!(target: target, path_pattern: "/*/jobs/*", is_active: true)

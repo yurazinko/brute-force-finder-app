@@ -6,26 +6,100 @@ export const triggerFlash = (message: string, type: "notice" | "error" = "notice
   }
 }
 
+export const parsePatternSegment = (part: string, isLast: boolean): Segment => {
+  if (part === "**") return { mode: "deep_wildcard", value: "" }
+  if (part === "*") return { mode: "folder_wildcard", value: "" }
+
+  if (part.length > 1 && part.endsWith("*") && !part.slice(0, -1).includes("*")) {
+    return {
+      mode: isLast ? "suffix_wildcard" : "prefix_wildcard",
+      value: part.slice(0, -1),
+    }
+  }
+
+  return { mode: "exact", value: part }
+}
+
 export const parsePatternSegments = (pattern: string): Segment[] => {
   const withoutLeadingSlash = pattern.startsWith("/") ? pattern.slice(1) : pattern
-  const parts = withoutLeadingSlash === "" ? [""] : withoutLeadingSlash.split("/")
+  const normalized = withoutLeadingSlash.replace(/\/+$/, "")
+  const parts = normalized === "" ? [""] : normalized.split("/")
 
-  return parts.map((part): Segment => {
-    if (part === "*") return { mode: "folder_wildcard", value: "" }
-    if (part.length > 1 && part.endsWith("*") && !part.slice(0, -1).includes("*")) {
-      return { mode: "suffix_wildcard", value: part.slice(0, -1) }
-    }
-    return { mode: "exact", value: part }
-  })
+  return parts.map((part, index) => parsePatternSegment(part, index === parts.length - 1))
 }
+
+export const parseSegmentInput = (value: string, isLast: boolean): Segment =>
+  parsePatternSegment(value, isLast)
+
+export const normalizePatternSegments = (segments: Segment[]): Segment[] =>
+  segments.map((segment, index) => {
+    const isLast = index === segments.length - 1
+    if (isLast && segment.mode === "prefix_wildcard") {
+      return { ...segment, mode: "suffix_wildcard" as const }
+    }
+    if (!isLast && segment.mode === "suffix_wildcard") {
+      return { ...segment, mode: "prefix_wildcard" as const }
+    }
+    return segment
+  })
+
+export const appendPatternSegment = (segments: Segment[]): Segment[] =>
+  normalizePatternSegments([...segments, { mode: "exact", value: "new" }])
 
 export const serializePatternSegments = (segments: Segment[]): string => {
   const parts = segments.map((segment) => {
+    if (segment.mode === "deep_wildcard") return "**"
     if (segment.mode === "folder_wildcard") return "*"
-    if (segment.mode === "suffix_wildcard") return `${segment.value || "item"}*`
+    if (segment.mode === "prefix_wildcard" || segment.mode === "suffix_wildcard") {
+      return `${segment.value || "item"}*`
+    }
     return segment.value
   })
+
   return `/${parts.join("/")}`
+}
+
+export const describePattern = (pattern: string): string => {
+  const parts = pattern.split("/").filter(Boolean)
+  const explanations: string[] = []
+
+  parts.forEach((part, index) => {
+    const isLast = index === parts.length - 1
+    const parentPath = `/${parts.slice(0, index).join("/")}`.replace(/\/$/, "")
+
+    if (part === "*") {
+      const location = parentPath || "the home page"
+      explanations.push(
+        `At ${location}, this matches one page directly below it, not deeper pages.`,
+      )
+      return
+    }
+
+    if (part === "**") {
+      const location = parentPath || "the home page"
+      explanations.push(
+        `Starting at ${location}, this matches the page itself and everything below it, no matter how many pages deep.`,
+      )
+      return
+    }
+
+    if (part.length > 1 && part.endsWith("*") && !part.slice(0, -1).includes("*")) {
+      const beginning = part.slice(0, -1)
+      if (isLast) {
+        const addressStart = `${parentPath}/${beginning}`.replace(/^\/$/, "/")
+        explanations.push(
+          `The address must start with "${addressStart}". It may end there or continue into deeper pages.`,
+        )
+      } else {
+        explanations.push(
+          `At this point, the name must start with "${beginning}". The next part of the address must match what follows.`,
+        )
+      }
+    }
+  })
+
+  if (!explanations.length) return `Only this exact address matches: ${pattern}.`
+  return explanations.join(" ")
 }
 
 export const normalizeDomain = (hostname: string): string => hostname.toLowerCase().replace(/^www\./i, "")

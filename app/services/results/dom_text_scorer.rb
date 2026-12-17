@@ -95,8 +95,11 @@ module Results
       end
     end
 
+    # The candidate must keep the page heading. Pages often carry several <h1>
+    # (a logo, per-section headings), so requiring *all* of them would force the
+    # candidate up to a wrapper that also contains the site header.
     def preserves_page_structure?(candidate_metrics, root_metrics, minimum_paragraphs)
-      candidate_metrics.h1_count >= root_metrics.h1_count &&
+      candidate_metrics.h1_count >= [root_metrics.h1_count, 1].min &&
         candidate_metrics.paragraph_count >= minimum_paragraphs
     end
 

@@ -74,6 +74,37 @@ RSpec.describe ResultsHelper, type: :helper do
       end
     end
 
+    context "when result carries the backend-matched target pattern" do
+      let!(:remotive_target) do
+        create(:target, category: category, name: "Remotive", domain: "remotive.com")
+      end
+      let!(:unrelated_pattern) do
+        TargetPattern.create!(target: remotive_target, path_pattern: "/remote/other*", is_active: true)
+      end
+      let(:remotive_url) do
+        "https://remotive.com/remote/jobs/software-development/senior-full-stack-software-developer-6923232"
+      end
+      let(:result) do
+        create(
+          :result,
+          search: search,
+          target: remotive_target,
+          target_domain: "remotive.com",
+          target_pattern: "/remote/jobs*",
+          url: remotive_url,
+          url_hash: Digest::SHA256.hexdigest(remotive_url)
+        )
+      end
+
+      it "highlights the stored path match through ResultsHelper" do
+        output = helper.highlight_target_domain(result)
+
+        expect(output).to include("text-breeze-text font-bold")
+        expect(output).to include("text-indigo-400 font-semibold")
+        expect(output).to include("/remote/jobs/software-development/")
+      end
+    end
+
     context "when URL contains query parameters" do
       let!(:pattern) { TargetPattern.create!(target: target, path_pattern: "/search", is_active: true) }
       let!(:result) { Result.create!(search: search, url: "https://github.com/search?q=ruby", url_hash: "hash_4") }

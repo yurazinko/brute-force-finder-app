@@ -6,7 +6,8 @@ module Results
 
     BATCH_SIZE = 100
     UI_ATTRIBUTES = %i[id search_id url url_hash title content engine status acknowledged
-                       relevance_score verification_status matched_keywords created_at].freeze
+                       relevance_score verification_status matched_keywords target_domain target_pattern
+                       created_at].freeze
     ON_DUPLICATE_SQL = Arel.sql(<<~SQL.squish)
       title = EXCLUDED.title,
       content = EXCLUDED.content,

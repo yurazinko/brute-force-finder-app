@@ -20,15 +20,15 @@ module Results
       return escape_text(url) unless uri&.host
 
       process_valid_url(url, uri)
-    rescue URI::InvalidURIError
+    rescue Addressable::URI::InvalidURIError, URI::InvalidURIError
       escape_text(url)
     end
 
     private
 
     def parse_uri(url)
-      URI.parse(url)
-    rescue StandardError
+      Addressable::URI.parse(url)
+    rescue Addressable::URI::InvalidURIError, URI::InvalidURIError
       nil
     end
 
@@ -40,45 +40,83 @@ module Results
       host = uri.host
       path = uri.path.presence || "/"
       query = uri.query.present? ? "?#{uri.query}" : ""
+      highlight_data = target_highlight_data(path)
 
-      target = find_target_for_result
-      return format_url_parts_without_target(url, host, path, query) if target.blank? || target.domain.blank?
+      return format_url_parts_without_target(url, host, path, query) if highlight_data[:domain].blank?
 
-      target_domain = Results::UrlMatcher.clean_domain(target.domain)
-      matched_pattern = find_active_matched_pattern(target, path)
+      format_url_with_target(url, host, path, query, highlight_data)
+    end
+
+    def format_url_with_target(url, host, path, query, highlight_data)
+      domain = Results::UrlMatcher.clean_domain(highlight_data[:domain])
+      domain_matches = host_matches_target?(host, domain)
+      pattern = domain_matches ? highlight_data[:pattern] : nil
 
       format_url_parts(
         full_url: url,
         host: host,
         path: path,
         query: query,
-        target_domain: target_domain,
-        pattern_str: matched_pattern&.path_pattern
+        target_domain: domain,
+        pattern_str: pattern,
+        pattern_matched: domain_matches && highlight_data[:pattern_matched]
       )
     end
 
-    def find_target_for_result
+    def target_highlight_data(path)
+      snapshot = persisted_target_highlight_data
+      return snapshot if snapshot
+
+      target = find_target_for_result(path)
+      return {} if target.blank? || target.domain.blank?
+
+      pattern = find_active_matched_pattern(target, path)
+      { domain: target.domain, pattern: pattern&.path_pattern, pattern_matched: pattern.present? }
+    end
+
+    def persisted_target_highlight_data
+      domain = result_attribute(:target_domain)
+      return if domain.blank?
+
+      pattern = result_attribute(:target_pattern)
+      { domain: domain, pattern: pattern, pattern_matched: pattern.present? }
+    end
+
+    def result_attribute(name)
+      return unless @result.respond_to?(:has_attribute?) && @result.has_attribute?(name)
+
+      @result.public_send(name)
+    rescue ActiveModel::MissingAttributeError
+      nil
+    end
+
+    def find_target_for_result(path)
       search = @result.search
       return nil unless search&.user_id
 
+      matching_targets = cached_user_targets(search).select do |target|
+        Results::UrlMatcher.domain_matches?(@result.url, target)
+      end
+      matching_targets.find { |target| find_active_matched_pattern(target, path).present? } || matching_targets.first
+    end
+
+    def cached_user_targets(search)
       if search.instance_variable_defined?(:@cached_user_targets)
-        targets = search.instance_variable_get(:@cached_user_targets)
-      else
-        targets = Target.joins(:category)
-                        .where(categories: { user_id: search.user_id })
-                        .includes(:target_patterns)
-                        .distinct
-                        .to_a
-        search.instance_variable_set(:@cached_user_targets, targets)
+        return search.instance_variable_get(:@cached_user_targets)
       end
 
-      targets.find { |target| Results::UrlMatcher.domain_matches?(@result.url, target) }
+      targets = Target.joins(:category)
+                      .where(categories: { user_id: search.user_id })
+                      .includes(:target_patterns)
+                      .distinct
+                      .to_a
+      search.instance_variable_set(:@cached_user_targets, targets)
     end
 
     def find_active_matched_pattern(target, path)
       active_patterns = target.target_patterns.select(&:is_active)
 
-      active_patterns.sort_by { |p| -p.path_pattern.length }.find do |pattern|
+      active_patterns.sort_by { |pattern| -pattern.path_pattern.length }.find do |pattern|
         Results::UrlMatcher.match_pattern?(path, pattern.path_pattern)
       end
     end
@@ -91,40 +129,54 @@ module Results
     def format_url_parts(options)
       scheme_and_prefix = options[:full_url].split(options[:host]).first || "https://"
       highlighted_host = build_highlighted_host(options[:host], options[:target_domain])
-      highlighted_path = build_highlighted_path(options[:path], options[:pattern_str])
+      highlighted_path = build_highlighted_path(
+        options[:path], options[:pattern_str], pattern_matched: options[:pattern_matched]
+      )
 
       safe_join([escape_text(scheme_and_prefix), highlighted_host, highlighted_path, escape_text(options[:query])])
     end
 
     def build_highlighted_host(host, target_domain)
-      if host == target_domain || host.end_with?(".#{target_domain}")
-        subdomain_part = host.delete_suffix(target_domain)
-        safe_join([
-                    escape_text(subdomain_part),
-                    content_tag(:span, escape_text(target_domain), class: "text-breeze-text font-bold")
-                  ])
+      if host.downcase == target_domain || host.downcase.end_with?(".#{target_domain}")
+        subdomain_part = host[0...(host.length - target_domain.length)]
+        highlighted_domain = content_tag(
+          :span, escape_text(host.last(target_domain.length)), class: "text-breeze-text font-bold"
+        )
+        safe_join([escape_text(subdomain_part), highlighted_domain])
       else
         escape_text(host)
       end
     end
 
-    def build_highlighted_path(path, pattern_str)
+    def build_highlighted_path(path, pattern_str, pattern_matched: false)
       return escape_text(path) if pattern_str.blank? || pattern_str == "/"
 
-      if pattern_str.include?("*") && Results::UrlMatcher.match_pattern?(path, pattern_str)
+      if pattern_str.include?("*")
+        return escape_text(path) unless pattern_matched || Results::UrlMatcher.match_pattern?(path, pattern_str)
+
         return content_tag(:span, escape_text(path), class: "text-indigo-400 font-semibold")
       end
 
-      if path.include?(pattern_str)
-        parts = path.partition(pattern_str)
-        return safe_join([
-                           escape_text(parts[0]),
-                           content_tag(:span, escape_text(parts[1]), class: "text-indigo-400 font-semibold"),
-                           escape_text(parts[2])
-                         ])
-      end
+      highlight_static_pattern(path, pattern_str)
+    end
 
-      escape_text(path)
+    def highlight_static_pattern(path, pattern_str)
+      start_index = path.downcase.index(pattern_str.downcase)
+      return escape_text(path) unless start_index
+
+      before = path[0...start_index]
+      matched = path[start_index, pattern_str.length]
+      after = path[(start_index + pattern_str.length)..]
+      safe_join([
+                  escape_text(before),
+                  content_tag(:span, escape_text(matched), class: "text-indigo-400 font-semibold"),
+                  escape_text(after)
+                ])
+    end
+
+    def host_matches_target?(host, target_domain)
+      normalized_host = host.downcase.delete_prefix("www.")
+      normalized_host == target_domain || normalized_host.end_with?(".#{target_domain}")
     end
   end
 end

@@ -33,9 +33,23 @@ module Results
     end
 
     def self.wildcard_regex(pattern)
-      body = expand_deep_wildcards(pattern.delete_prefix("/"))
+      body = pattern.delete_prefix("/")
+      body = expand_terminal_suffix_wildcard(body)
+      body = expand_deep_wildcards(body)
       Regexp.new("\\A/#{escape_wildcards(body)}\\z", Regexp::IGNORECASE)
     end
+
+    def self.expand_terminal_suffix_wildcard(body)
+      return body unless terminal_suffix_wildcard?(body)
+
+      body.sub(/\*\z/, "__SUFFIX_ANY__")
+    end
+    private_class_method :expand_terminal_suffix_wildcard
+
+    def self.terminal_suffix_wildcard?(body)
+      body.length > 1 && body.end_with?("*") && !body.end_with?("/*") && !body.end_with?("**")
+    end
+    private_class_method :terminal_suffix_wildcard?
 
     def self.expand_deep_wildcards(body)
       return "__DEEP_ANY__" if body == "**"
@@ -49,6 +63,7 @@ module Results
 
     def self.escape_wildcards(body)
       Regexp.escape(body)
+            .gsub("__SUFFIX_ANY__", ".*")
             .gsub("__DEEP_PREFIX__", "(?:[^/]+/)*")
             .gsub("__DEEP_MIDDLE__", "(?:/[^/]+)*/")
             .gsub("__DEEP_SUFFIX__", "(?:/[^/]+)*")

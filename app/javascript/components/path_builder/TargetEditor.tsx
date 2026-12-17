@@ -222,7 +222,7 @@ export const TargetEditor: React.FC<PathBuilderProps> = (props) => {
             <span>⬅️</span><span>Back</span>
           </a>
           <h1 className="text-xl sm:text-2xl font-bold text-breeze-text mt-3">{persisted ? `Edit Target Site${targetName ? `: ${targetName}` : ""}` : "Add New Target Site"}</h1>
-          <p className="text-xs text-breeze-muted mt-1">Configure the target, attach it to searches, and manage its URL path patterns in one place.</p>
+          <p className="text-xs text-breeze-muted mt-1">Configure the target, attach it to searches, and choose which pages on its site should match.</p>
         </div>
         {persisted && <span className={`text-xs font-mono font-bold px-3 py-1 rounded-full border ${isActive ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" : "bg-gray-500/10 text-gray-400 border-breeze-border"}`}>{isActive ? "Active Pipeline" : "Inactive"}</span>}
       </div>
@@ -232,7 +232,7 @@ export const TargetEditor: React.FC<PathBuilderProps> = (props) => {
           <form onSubmit={handleSaveTarget} className="space-y-5">
           <div className="border-b border-breeze-border/60 pb-3">
             <h2 className="text-xs font-bold text-breeze-muted uppercase tracking-wider">🛠️ Target configuration</h2>
-            <p className="text-[11px] text-breeze-muted mt-1">A target can exist without path patterns.</p>
+            <p className="text-[11px] text-breeze-muted mt-1">A target can exist without URL rules.</p>
           </div>
 
           <div>
@@ -243,9 +243,9 @@ export const TargetEditor: React.FC<PathBuilderProps> = (props) => {
           <div>
             <label htmlFor="target-source" className="block text-xs font-semibold text-breeze-muted uppercase tracking-wider mb-1.5">Domain or full URL</label>
             <textarea id="target-source" value={sourceInput} onChange={(event) => handleSourceChange(event.target.value)} placeholder={'example.com\nor https://example.com/careers/123'} rows={3} required className="w-full text-sm font-mono bg-breeze-bg text-breeze-text rounded-lg border border-breeze-border px-3 py-2.5 outline-none focus:border-breeze-accent" />
-            <p className="text-[10px] text-breeze-muted mt-1.5 leading-relaxed">Enter just a domain to create a target only. Paste one or more URLs from the same domain to extract the domain and queue their paths as patterns.</p>
+            <p className="text-[10px] text-breeze-muted mt-1.5 leading-relaxed">Enter just a site address to create a target. Paste page addresses from the same site to detect the site and create URL rules automatically.</p>
             {domain && <p className="text-[11px] text-breeze-accent mt-2">Parsed target domain: <strong className="font-mono">{domain}</strong></p>}
-            {pendingPatterns.length > 0 && <div className="mt-2 p-2.5 bg-blue-500/10 border border-blue-500/20 rounded-lg"><p className="text-[10px] text-blue-200 font-semibold mb-1">Patterns to create on save:</p><ul className="text-[11px] text-blue-100 font-mono space-y-0.5">{pendingPatterns.map((pattern) => <li key={pattern}>{pattern}</li>)}</ul></div>}
+            {pendingPatterns.length > 0 && <div className="mt-2 p-2.5 bg-blue-500/10 border border-blue-500/20 rounded-lg"><p className="text-[10px] text-blue-200 font-semibold mb-1">URL rules to add when saved:</p><ul className="text-[11px] text-blue-100 font-mono space-y-0.5">{pendingPatterns.map((pattern) => <li key={pattern}>{pattern}</li>)}</ul></div>}
             <p className="text-[10px] text-amber-400/90 mt-2 leading-relaxed">⚠️ Changing the domain synchronizes the existing search queries associated with this target.</p>
           </div>
 
@@ -282,11 +282,11 @@ export const TargetEditor: React.FC<PathBuilderProps> = (props) => {
 
         <section className="lg:col-span-2 bg-breeze-view p-4 sm:p-6 border border-breeze-border rounded-xl shadow-sm">
           <div className="border-b border-breeze-border/60 pb-3 mb-4">
-            <h2 className="text-xs font-bold text-breeze-muted uppercase tracking-wider">✨ Path patterns</h2>
-            <p className="text-[11px] text-breeze-muted mt-1">Manage exact paths and wildcard rules. No patterns means all paths for this domain remain eligible.</p>
+            <h2 className="text-xs font-bold text-breeze-muted uppercase tracking-wider">✨ URL rules</h2>
+            <p className="text-[11px] text-breeze-muted mt-1">Choose which pages on this site are eligible. With no rules, every page can match.</p>
           </div>
           {!persisted ? (
-            <div className="text-center py-12 bg-breeze-bg/40 rounded-lg border border-dashed border-breeze-border/60"><p className="text-sm text-breeze-text font-semibold">Save the target first</p><p className="text-xs text-breeze-muted mt-1">Any paths parsed from the pasted URL will be saved with the target. You can add more patterns after the target is created.</p></div>
+            <div className="text-center py-12 bg-breeze-bg/40 rounded-lg border border-dashed border-breeze-border/60"><p className="text-sm text-breeze-text font-semibold">Save the target first</p><p className="text-xs text-breeze-muted mt-1">Any URL rules found in the address you pasted will be saved with the target. You can add more later.</p></div>
           ) : (
             <PatternManager key={`${targetId}-${patternRevision}`} targetDomain={domain} targetId={targetId!} initialPatterns={patterns} categories={props.categories} authenticityToken={props.authenticityToken} createEndpoint={props.createEndpoint} onPatternsChange={setPatterns} />
           )}

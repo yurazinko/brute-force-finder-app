@@ -137,6 +137,29 @@ RSpec.describe Results::DataTransformer, type: :model do
       end
     end
 
+    context "when target uses a trailing suffix wildcard for nested job pages" do
+      let(:target) { create(:target, domain: "remotive.com", category: category) }
+      let!(:pattern) do
+        TargetPattern.create!(target: target, path_pattern: "/remote/jobs*", is_active: true)
+      end
+      let(:raw_results) do
+        [
+          {
+            "url" => "https://remotive.com/remote/jobs/software-development/senior-full-stack-software-developer-6923232",
+            "title" => "Senior Full Stack Software Developer",
+            "content" => "Ruby and Rails position"
+          }
+        ]
+      end
+
+      it "accepts the nested URL and preserves the exact matched pattern for the result card" do
+        expect(processed_records.sole).to include(
+          target_domain: "remotive.com",
+          target_pattern: "/remote/jobs*"
+        )
+      end
+    end
+
     context "when target domain contains a specific subpath pattern" do
       let!(:pattern) { TargetPattern.create!(target: target, path_pattern: "/blog/*", is_active: true) }
       let(:raw_results) do

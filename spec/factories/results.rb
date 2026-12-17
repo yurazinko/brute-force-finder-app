@@ -4,30 +4,33 @@
 #
 # Table name: results
 #
-#  id                  :bigint           not null, primary key
-#  acknowledged        :boolean          default(FALSE), not null
-#  content             :text
-#  engine              :string
-#  matched_keywords    :jsonb            not null
-#  relevance_score     :integer          default(0), not null
-#  status              :string           default("unread"), not null
-#  target_domain       :string
-#  target_pattern      :string
-#  title               :string
-#  url                 :string           not null
-#  url_hash            :string           not null
-#  verification_status :string           default("pending"), not null
-#  viewed_at           :datetime
-#  created_at          :datetime         not null
-#  updated_at          :datetime         not null
-#  search_id           :bigint           not null
-#  target_id           :bigint
-#  user_id             :bigint           not null
+#  id                    :bigint           not null, primary key
+#  acknowledged          :boolean          default(FALSE), not null
+#  content               :text
+#  engine                :string
+#  matched_keywords      :jsonb            not null
+#  next_verification_at  :datetime
+#  relevance_score       :integer          default(0), not null
+#  status                :string           default("unread"), not null
+#  target_domain         :string
+#  target_pattern        :string
+#  title                 :string
+#  url                   :string           not null
+#  url_hash              :string           not null
+#  verification_attempts :integer          default(0), not null
+#  verification_status   :string           default("pending"), not null
+#  viewed_at             :datetime
+#  created_at            :datetime         not null
+#  updated_at            :datetime         not null
+#  search_id             :bigint           not null
+#  target_id             :bigint
+#  user_id               :bigint           not null
 #
 # Indexes
 #
 #  idx_results_analytics                           (search_id,status,acknowledged)
 #  idx_results_content_trgm                        (content gin_trgm_ops) USING gin
+#  idx_results_next_verification_at                (next_verification_at) WHERE (next_verification_at IS NOT NULL)
 #  idx_results_title_trgm                          (title gin_trgm_ops) USING gin
 #  idx_results_url_trgm                            (url gin_trgm_ops) USING gin
 #  index_results_on_created_at                     (created_at)

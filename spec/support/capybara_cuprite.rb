@@ -3,6 +3,9 @@
 require "capybara/cuprite"
 
 Capybara.default_max_wait_time = 7
+# Let find_button/find_link/find_field use their accessible aria-label values.
+# Path Builder system specs intentionally locate controls by their ARIA labels.
+Capybara.enable_aria_label = true
 Capybara.server = :puma
 Capybara.server_host = ENV.fetch("CAPYBARA_SERVER_HOST", "127.0.0.1")
 Capybara.javascript_driver = :cuprite
