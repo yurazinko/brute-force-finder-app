@@ -459,7 +459,7 @@ export const PatternBuilder: React.FC<PathBuilderProps> = ({
     <div className="space-y-4 font-sans">
       <div className="bg-breeze-view/70 px-3.5 py-3 border border-breeze-border/70 rounded-xl space-y-2">
         <p className="text-[11px] text-breeze-muted leading-relaxed">
-          A URL rule filters which links on <strong>{targetDomain}</strong> are eligible. With no rules, every link on this site is allowed. See more examples below:
+          A URL rule filters which links on <strong>{targetDomain}</strong> are eligible. With no rules, every link on this site is allowed. Rule examples:
         </p>
 
         <div

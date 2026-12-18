@@ -11,7 +11,12 @@
           <span>✨</span>
           <span>Configure Link Pattern and Target</span>
         </h3>
-        <%= link_to "✕", safe_redirect_path(params[:redirect_to], fallback: search_path(@search)), data: { turbo_frame: "_top" }, aria: { label: "Close target configuration" }, class: "text-breeze-muted hover:text-breeze-text transition text-xs font-bold px-2 py-1 rounded-md bg-breeze-bg border border-breeze-border/60" %>
+        <button type="button"
+                data-action="click->modal#dismiss"
+                aria-label="Close target configuration"
+                class="text-breeze-muted hover:text-breeze-text transition text-xs font-bold px-2 py-1 rounded-md bg-breeze-bg border border-breeze-border/60">
+          ✕
+        </button>
       </div>
 
       <!-- Form Container -->
