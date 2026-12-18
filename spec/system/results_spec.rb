@@ -290,8 +290,114 @@ RSpec.describe "Results", type: :system do
     expect(page).to have_css("#modal h3", text: "Configure Link Pattern and Target")
     expect(page).to have_css("[data-controller='path-builder']")
 
-    find("#modal a[aria-label='Close target configuration']").click
+    find_button("Close target configuration").click
     expect(page).to have_no_css("#modal h3", text: "Configure Link Pattern and Target")
+  end
+
+  it "preserves filters and already loaded result pages when the target modal is closed" do
+    low_result_count = Pagy::DEFAULT[:limit] + 3
+    high_result = create_system_result(
+      search: search,
+      target: target,
+      title: "Modal state high relevance result",
+      content: "A unique modal state filter marker",
+      relevance_score: 100,
+      matched_keywords: %w[ruby developer],
+      verification_status: "verified"
+    )
+    low_results = low_result_count.times.map do |index|
+      create_system_result(
+        search: search,
+        target: target,
+        title: "Modal state below threshold result #{index}",
+        content: "A unique modal state filter marker",
+        relevance_score: 50,
+        matched_keywords: ["ruby"],
+        verification_status: "unverified_error",
+        created_at: (low_result_count - index).hours.ago
+      )
+    end
+    filters = {
+      status: "unread",
+      d: "week",
+      q: "Modal state",
+      sort: "created_asc",
+      show_acknowledged: "true"
+    }
+
+    visit search_path(search, **filters)
+
+    expect(page).to have_field("Filter matches...", with: "Modal state")
+    expect(page).to have_css("#result_#{high_result.id}")
+    expect(page).to have_no_css("#result_#{low_results.last.id}")
+    expect(page).to have_link("Show results below this threshold")
+
+    click_link "Show results below this threshold"
+
+    expect(page).to have_css("#result_#{low_results.first.id}")
+    expect(page).to have_no_css("#result_#{low_results.last.id}")
+    # The pagination link is intentionally invisible; IntersectionObserver
+    # activates it when it approaches the viewport. Assert its DOM presence.
+    expect(page).to have_css(
+      "#results_pool_pagination a[data-controller~='infinite-scroll']",
+      visible: :all
+    )
+
+    page.execute_script(
+      "document.querySelector('#results_pool_pagination a[data-controller~=infinite-scroll]').click()"
+    )
+
+    expect(page).to have_css("#result_#{low_results.last.id}")
+    loaded_card_ids = page.evaluate_script(
+      "Array.from(document.querySelectorAll('#results_pool_list > div')).map((element) => element.id)"
+    )
+    expect(loaded_card_ids.size).to eq(low_result_count + 1)
+
+    page.execute_script(
+      "document.querySelector('#result_#{low_results.last.id}').scrollIntoView({ block: 'center' })"
+    )
+    expected_url = page.current_url
+    expected_query = Rack::Utils.parse_nested_query(URI.parse(expected_url).query.to_s)
+    expect(expected_query).to include(
+      "status" => "unread",
+      "d" => "week",
+      "q" => "Modal state",
+      "sort" => "created_asc",
+      "show_acknowledged" => "true"
+    )
+
+    configure_href = find("#result_#{low_results.last.id} a", text: "Configure")["href"]
+    configure_query = Rack::Utils.parse_nested_query(URI.parse(configure_href).query.to_s)
+    return_to = configure_query.fetch("redirect_to")
+    return_query = Rack::Utils.parse_nested_query(URI.parse(return_to).query.to_s)
+    expect(return_query).to include(
+      "status" => "unread",
+      "d" => "week",
+      "q" => "Modal state",
+      "sort" => "created_asc",
+      "show_acknowledged" => "true",
+      "show_less_relevant" => "true"
+    )
+
+    within("#result_#{low_results.last.id}") do
+      click_link "Configure"
+    end
+
+    expect(page).to have_css("#modal h3", text: "Configure Link Pattern and Target")
+    expect(page.current_url).to eq(expected_url)
+    expected_scroll_y = page.evaluate_script("window.scrollY")
+    find_button("Close target configuration").click
+
+    expect(page).to have_no_css("#modal h3", text: "Configure Link Pattern and Target")
+    expect(page.current_url).to eq(expected_url)
+    expect(page.evaluate_script("window.scrollY")).to eq(expected_scroll_y)
+    expect(page).to have_field("Filter matches...", with: "Modal state")
+    expect(
+      page.evaluate_script(
+        "Array.from(document.querySelectorAll('#results_pool_list > div')).map((element) => element.id)"
+      )
+    ).to eq(loaded_card_ids)
+    expect(page).to have_css("#result_#{low_results.last.id}")
   end
 
   it "filters the global Results page by campaign selection" do
