@@ -165,6 +165,31 @@ RSpec.describe "Search Campaigns", type: :system do
     expect(search.reload.title).to eq("Campaign After Edit")
   end
 
+  it "returns to the page that opened the edit form without a back-navigation loop" do
+    search, = create_system_campaign(user: user, title: "Campaign Before Navigation Test")
+    origin_path = search_path(search, status: :watched)
+
+    visit origin_path
+    find("a[aria-label='Edit campaign settings']").click
+
+    expect(page).to have_css("h1", text: "Configure Search Campaign")
+    expect(find("input[name='return_to']", visible: :all).value).to eq(origin_path)
+
+    fill_in "Campaign Title", with: "Campaign After Navigation Test"
+    click_button "Update Campaign Criteria"
+
+    expect(page).to have_current_path(origin_path)
+    expect(page).to have_css("h1", text: "Campaign After Navigation Test")
+    expect(page).to have_link("Back", href: searches_path)
+
+    click_link "Back"
+
+    expect(page).to have_current_path(searches_path)
+    expect(page).to have_css("h1", text: "Search Campaigns")
+    expect(page).not_to have_css("h1", text: "Configure Search Campaign")
+    expect(search.reload.title).to eq("Campaign After Navigation Test")
+  end
+
   it "selects and clears all target checkboxes using the Stimulus controls" do
     _search, _category, target = create_system_campaign(user: user)
     visit new_search_path

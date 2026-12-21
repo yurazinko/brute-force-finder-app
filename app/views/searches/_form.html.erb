@@ -12,6 +12,10 @@
       <%= hidden_field_tag :quick_search_token, local_assigns[:quick_search_token] %>
     <% end %>
 
+    <% if local_assigns[:return_to].present? %>
+      <%= hidden_field_tag :return_to, local_assigns[:return_to] %>
+    <% end %>
+
     <% if search.errors.any? %>
       <div class="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300" role="alert" aria-live="polite">
         <h2 class="flex items-start gap-2 font-semibold text-red-200">

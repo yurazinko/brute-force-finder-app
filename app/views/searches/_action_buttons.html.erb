@@ -38,7 +38,7 @@
 
   <div class="h-4 border-l border-breeze-border/60 mx-0.5 hidden sm:block"></div>
 
-  <%= link_to edit_search_path(search),
+  <%= link_to edit_search_path(search, return_to: request.fullpath),
               title: "Configure Campaign",
               aria: { label: "Edit campaign settings" },
               class: compact ? "text-breeze-muted hover:text-breeze-accent p-1.5 rounded transition-colors bg-breeze-bg hover:bg-breeze-border/40 border border-breeze-border shrink-0"

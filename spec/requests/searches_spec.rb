@@ -300,16 +300,24 @@ RSpec.describe "Searches", type: :request do
         end
       end
 
-      context "when updating from the index page (using referer)" do
-        it "updates and redirects back to the index page" do
+      context "when an explicit return path is supplied" do
+        it "updates and redirects back to that path" do
           patch search_path(search),
-                params: { search: { title: "Index Update" } },
-                headers: { "HTTP_REFERER" => searches_url }
+                params: { return_to: searches_path, search: { title: "Index Update" } }
 
           expect(response).to redirect_to(searches_path)
 
           follow_redirect!
           expect(response.body).to include("Search criteria was successfully updated.")
+        end
+      end
+
+      context "when the return path points outside the application" do
+        it "falls back to the search page instead of redirecting externally" do
+          patch search_path(search),
+                params: { return_to: "https://example.evil/", search: { title: "Safe Redirect" } }
+
+          expect(response).to redirect_to(search_path(search))
         end
       end
 

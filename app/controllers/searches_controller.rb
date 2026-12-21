@@ -5,6 +5,7 @@ class SearchesController < ApplicationController
   include Searches::LifecycleActions
 
   before_action :set_search, only: %i[show edit update activate destroy toggle_pause complete]
+  before_action :set_return_path, only: %i[edit update]
   before_action :set_categories_for_form, only: %i[new show edit create update]
   before_action :set_search_campaign_state, only: %i[new]
 
@@ -112,7 +113,7 @@ class SearchesController < ApplicationController
 
   def handle_successful_update
     respond_to do |format|
-      format.html { redirect_to determine_update_redirect_path, notice: "Search criteria was successfully updated." }
+      format.html { redirect_to @return_path, notice: "Search criteria was successfully updated." }
       format.turbo_stream do
         flash.now[:notice] = "Search criteria was successfully updated."
         render "searches/update", status: :ok
@@ -130,12 +131,8 @@ class SearchesController < ApplicationController
     end
   end
 
-  def determine_update_redirect_path
-    if request.referer&.include?(searches_path) && !request.referer&.include?(search_path(@search))
-      searches_path
-    else
-      search_path(@search)
-    end
+  def set_return_path
+    @return_path = view_context.safe_redirect_path(params[:return_to], fallback: search_path(@search))
   end
 
   def build_clone_search(donor)
