@@ -1,6 +1,7 @@
 {
   "name": "brute-force-finder",
   "private": true,
+  "packageManager": "yarn@4.19.0",
   "dependencies": {
     "@hotwired/turbo-rails": "^8.0.1",
     "react": "^19.0.0",

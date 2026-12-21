@@ -144,7 +144,7 @@
         ⏳ Pending verification
       </span>
     <% elsif verification_status == "mismatch" %>
-      <span class="text-xs text-slate-400">Page content does not satisfy the query</span>
+      <span class="text-xs text-slate-400">Page content does not fully satisfy the query</span>
     <% elsif verification_status.start_with?("unverified") %>
       <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20 shadow-2xs" title="Page fetching failed, a CAPTCHA blocked access, or extraction/content type was unsupported">
         ⚠️ <%= verification_label %>

@@ -113,62 +113,50 @@ jobs:
     runs-on: ubuntu-latest
     needs: test_unit
 
-    services:
-      postgres:
-        image: postgres:17.11-alpine
-        env:
-          POSTGRES_PASSWORD: password
-          POSTGRES_DB: brute_force_finder_app_test
-        ports:
-          - 5432:5432
-        options: --health-cmd "pg_isready" --health-interval 10s --health-timeout 5s --health-retries 5
-
-      redis:
-        image: redis:8-alpine
-        ports:
-          - 6379:6379
-        options: --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
-
     steps:
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libvips libpq-dev curl ca-certificates
-
-      - name: Install Google Chrome
-        uses: browser-actions/setup-chrome@v1
-        with:
-          chrome-version: stable
-
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          bundler-cache: true
+      # This job deliberately runs inside the same Docker Compose app image as
+      # the documented local command: `docker compose run --rm app bin/test-system`.
+      # Compose supplies the same Chromium, Ruby, Node/Yarn, PostgreSQL, Redis,
+      # app environment, volume mounts, network and resource limits as locally.
+      - name: Build the development app image
+        run: docker compose build app
 
-      - name: Set up Node.js and build JS assets
-        if: hashFiles('package.json') != ''
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "yarn"
-
-      - name: Install JS dependencies and build
-        if: hashFiles('package.json') != ''
+      - name: Report the runtime used by system specs
         run: |
-          yarn install
-          yarn build
+          docker compose run --rm app sh -c '
+            set -eu
+            ruby --version
+            chromium --version
+            node --version
+            yarn --version
+            bundle --version
+          '
 
-      - name: Run system specs
-        env:
-          RAILS_ENV: test
-          BROWSER_PATH: /usr/bin/google-chrome
-          CUPRITE_PROCESS_TIMEOUT: 60
-          DATABASE_URL: postgres://postgres:password@localhost:5432/brute_force_finder_app_test
-          REDIS_URL: redis://localhost:6379/15
-          SEARXNG_URL: http://localhost:8080
+      - name: Build frontend assets and run system specs
         run: |
-          bin/rails db:test:prepare
-          bundle exec rspec spec/system
+          # Compose does not automatically forward the GitHub runner's CI variable.
+          # Rails uses CI=true to enable eager loading in the test environment.
+          docker compose run --rm -e CI=true app bash -c '
+            set -euo pipefail
+            yarn build
+            bin/rails tailwindcss:build
+            RAILS_ENV=test bin/rails db:test:prepare
+            bin/test-system
+          '
+
+      - name: Upload system test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: system-test-diagnostics
+          if-no-files-found: ignore
+          path: |
+            tmp/capybara/
+            log/test.log
+
+      - name: Stop Compose services
+        if: always()
+        run: docker compose down --remove-orphans

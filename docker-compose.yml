@@ -215,6 +215,9 @@ services:
     image: postgres:17.11-alpine
     container_name: finder_db
     environment:
+      # The init script grants privileges on this database and its public schema.
+      # Create it before /docker-entrypoint-initdb.d scripts are executed.
+      POSTGRES_DB: brute_force_finder_app_development
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: password
     volumes:
