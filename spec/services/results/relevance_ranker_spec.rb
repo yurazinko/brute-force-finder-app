@@ -93,6 +93,26 @@ RSpec.describe Results::RelevanceRanker, type: :service do
       end
     end
 
+    context "when both a word and a quoted phrase alternative match" do
+      let(:keyword_groups) { [["ruby", "ruby on rails"], ["poland"]] }
+      let(:snippet) { "Ruby on Rails engineer based in Poland" }
+
+      it "records the most specific matching alternative for the group" do
+        expect(rank.verification_status).to eq("verified")
+        expect(rank.matched_keywords).to contain_exactly("ruby on rails", "poland")
+      end
+    end
+
+    context "when only the shorter OR alternative matches" do
+      let(:keyword_groups) { [["ruby", "ruby on rails"], ["poland"]] }
+      let(:snippet) { "Ruby developer based in Poland" }
+
+      it "preserves the valid shorter alternative" do
+        expect(rank.verification_status).to eq("verified")
+        expect(rank.matched_keywords).to contain_exactly("ruby", "poland")
+      end
+    end
+
     context "when several alternatives match within one group" do
       let(:strict_mode) { true }
       let(:keyword_groups) do

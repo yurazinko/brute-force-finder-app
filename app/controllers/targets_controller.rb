@@ -29,9 +29,10 @@ class TargetsController < ApplicationController
 
   def update
     attributes = target_params
+    status_toggle = attributes.key?(:is_active) && attributes.except(:is_active).empty?
 
     if @target.persist_record(attributes)
-      respond_to_successful_update
+      respond_to_successful_update(status_toggle: status_toggle)
     else
       respond_to_failed_update
     end
@@ -75,13 +76,30 @@ class TargetsController < ApplicationController
     end
   end
 
-  def respond_to_successful_update
+  def respond_to_successful_update(status_toggle: false)
     respond_to do |format|
-      format.html { redirect_to edit_target_path(@target.id), notice: "Target #{@target.name} updated" }
+      format.html { redirect_to successful_update_path(status_toggle), notice: update_notice }
+      format.turbo_stream { respond_to_turbo_stream_update(status_toggle) }
       format.json { head :no_content }
       format.js { head :no_content }
     end
   end
+
+  def successful_update_path(status_toggle)
+    status_toggle ? category_path(@target.category) : edit_target_path(@target.id)
+  end
+
+  def respond_to_turbo_stream_update(status_toggle)
+    return redirect_to successful_update_path(status_toggle), notice: update_notice unless status_toggle
+
+    render turbo_stream: turbo_stream.replace(
+      @target,
+      partial: "targets/target_row",
+      locals: { target: @target }
+    )
+  end
+
+  def update_notice = "Target #{@target.name} updated"
 
   def respond_to_failed_update
     respond_to do |format|

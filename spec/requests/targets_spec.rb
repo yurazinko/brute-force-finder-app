@@ -131,6 +131,30 @@ RSpec.describe "Targets", type: :request do
   end
 
   describe "PATCH /targets/:id (update)" do
+    context "when toggling only the active state (Turbo Stream format)" do
+      it "replaces the target row with its updated status" do
+        patch target_path(target),
+              params: { target: { is_active: false } },
+              headers: { "ACCEPT" => "text/vnd.turbo-stream.html" }
+
+        expect(response).to have_http_status(:ok)
+        expect(response.media_type).to eq("text/vnd.turbo-stream.html")
+        expect(response.body).to include("action=\"replace\"")
+        expect(response.body).to include("target_#{target.id}")
+        expect(response.body).to include("Disabled")
+        expect(target.reload.is_active).to be(false)
+      end
+    end
+
+    context "when toggling only the active state (HTML format)" do
+      it "updates the state and redirects back to the category list" do
+        patch target_path(target), params: { target: { is_active: false } }
+
+        expect(response).to redirect_to(category_path(category))
+        expect(target.reload.is_active).to be(false)
+      end
+    end
+
     context "with valid parameters (JSON format)" do
       let(:update_params) do
         {

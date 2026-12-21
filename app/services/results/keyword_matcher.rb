@@ -19,16 +19,40 @@ module Results
       normalized_keyword = normalize(keyword)
       return false if normalized_text.empty? || normalized_keyword.empty?
 
-      expression = /(?<![\p{Alnum}_])#{Regexp.escape(normalized_keyword)}(?![\p{Alnum}_])/u
-      normalized_text.match?(expression)
+      matches_normalized?(normalized_text, normalized_keyword)
     end
 
+    # Prefer multi-word alternatives over component words. A page may contain
+    # both "ruby" and "ruby on rails"; returning the first alternative would
+    # hide the phrase whenever the shorter term appears earlier in the query.
     def self.first_match(text, keywords)
-      Array(keywords).find { |keyword| include?(text, keyword) }
+      normalized_text = normalize(text)
+      return if normalized_text.empty?
+
+      candidates = []
+      Array(keywords).each_with_index do |keyword, index|
+        normalized_keyword = normalize(keyword)
+        next if normalized_keyword.empty?
+
+        candidates << [keyword, normalized_keyword, normalized_keyword.count(" "), index]
+      end
+      candidates.sort_by! { |_keyword, _normalized, spaces, index| [-spaces, index] }
+
+      candidates.each do |keyword, normalized_keyword, _spaces, _index|
+        return keyword if matches_normalized?(normalized_text, normalized_keyword)
+      end
+
+      nil
     end
 
     def self.any_match?(text, keywords)
       Array(keywords).any? { |keyword| include?(text, keyword) }
     end
+
+    def self.matches_normalized?(text, keyword)
+      expression = /(?<![\p{Alnum}_])#{Regexp.escape(keyword)}(?![\p{Alnum}_])/u
+      text.match?(expression)
+    end
+    private_class_method :matches_normalized?
   end
 end

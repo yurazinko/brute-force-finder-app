@@ -394,15 +394,15 @@ RSpec.describe "Results", type: :system do
     expect(page).to have_no_css("#modal h3", text: "Configure Link Pattern and Target")
     expect(page.current_url).to eq(expected_url)
 
-    restored_scroll_y = nil
-    Capybara.using_wait_time(3) do
-      loop do
-        restored_scroll_y = page.evaluate_script("window.scrollY")
-        break if (restored_scroll_y - expected_scroll_y).abs <= 25
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+    restored_scroll_y = page.evaluate_script("window.scrollY")
 
-        sleep 0.05
-      end
+    while (restored_scroll_y - expected_scroll_y).abs > 25 &&
+          Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+      sleep 0.05
+      restored_scroll_y = page.evaluate_script("window.scrollY")
     end
+
     expect(restored_scroll_y).to be_within(25).of(expected_scroll_y)
 
     expect(page).to have_field("Filter matches...", with: "Modal state")

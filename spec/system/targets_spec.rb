@@ -166,6 +166,12 @@ RSpec.describe "Targets", type: :system do
       click_button "Active"
     end
 
+    # Turbo submits this PATCH asynchronously. Wait for the updated category
+    # row before reading the record, so the assertion observes the committed
+    # request rather than racing the browser's fetch.
+    within("#target_#{target.id}") do
+      expect(page).to have_button("Disabled")
+    end
     expect(target.reload.is_active).to be(false)
     visit category_path(category)
     within("#target_#{target.id}") do
