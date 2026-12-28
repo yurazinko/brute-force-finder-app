@@ -46,7 +46,7 @@ gem "image_processing", "~> 2.0.3", require: false
 
 gem "addressable", "~> 2.10"
 gem "httparty", "~>  0.24.2", require: false
-gem "nokodown", "0.1.1"
+gem "nokodown", "0.1.2"
 
 gem "pagy", "~> 43.5"
 
