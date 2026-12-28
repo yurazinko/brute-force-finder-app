@@ -120,7 +120,7 @@ RSpec.describe "Results", type: :system do
       verification_status: "unverified_error"
     )
     SearchCampaigns::LifecycleNotifier.broadcast_result_update(result)
-    expect(page).to have_css("#result_#{result.id}", text: /Recovered page signals/i)
+    expect(page).to have_css("#result_#{result.id}", text: /Search preview signals \(unverified\)/i)
 
     counts = Results::Counters.calculate_filtered(
       search.results,
@@ -135,6 +135,40 @@ RSpec.describe "Results", type: :system do
     SearchCampaigns::LifecycleNotifier.broadcast_counters(search, counts)
 
     expect(page).to have_css("#counter_unread", text: "0")
+  end
+
+  it "shows search-preview keyword signals without treating a CAPTCHA result as verified" do
+    search.update!(query_conditions: '(ruby OR "ruby on rails") (worldwide OR anywhere)')
+    preview = "Ruby On Rails Developer Jobs In Remote jobs. Similar job categories. Front End..."
+    result = create_system_result(
+      search: search,
+      target: target,
+      title: "Senior Software Engineer II - Backend/Data - Remote - Indeed.com",
+      url: "https://www.indeed.com/viewjob?jk=0e096379cd3f4378",
+      content: preview,
+      engine: "Degoog/Startpage",
+      relevance_score: Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR,
+      matched_keywords: [],
+      verification_status: "unverified_captcha"
+    )
+
+    visit search_path(search, show_less_relevant: true)
+
+    within("#result_#{result.id}") do
+      expect(page).to have_css("[data-signal-source='search-preview']")
+      expect(page).to have_text("SEARCH PREVIEW SIGNALS (UNVERIFIED):")
+      expect(page).to have_css("span", text: "ruby on rails", exact_text: true)
+      expect(page).not_to have_css("span", text: "worldwide", exact_text: true)
+      expect(page).not_to have_css("span", text: "anywhere", exact_text: true)
+      expect(page).to have_text("CAPTCHA — not verified")
+      expect(page).to have_text(preview)
+    end
+
+    expect(result.reload).to have_attributes(
+      verification_status: "unverified_captcha",
+      relevance_score: Results::RelevanceRanker::CAPTCHA_SCORE_FLOOR,
+      matched_keywords: []
+    )
   end
 
   it "moves a result to Starred with one click and removes it from Inbox" do

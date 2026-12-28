@@ -13,17 +13,24 @@ module Rls
 
       def with_rls_user(user_id, &)
         tenant_id = normalize_tenant_id(user_id)
-        connection = ActiveRecord::Base.connection
-        stack = context_stack(connection)
-        previous_value = prepare_connection_context(connection, stack)
 
-        run_in_tenant_context(connection, stack, tenant_id, previous_value, &)
+        # Query cache keys do not include PostgreSQL session settings. Keeping
+        # it enabled here can reuse one tenant's SELECT results for another.
+        ActiveRecord::Base.uncached do
+          connection = ActiveRecord::Base.connection
+          stack = context_stack(connection)
+          previous_value = prepare_connection_context(connection, stack)
+
+          run_in_tenant_context(connection, stack, tenant_id, previous_value, &)
+        end
       end
 
       def current_rls_user_id
-        ActiveRecord::Base.connection.select_value(
-          "SELECT NULLIF(current_setting('app.current_user_id', true), '')"
-        )
+        ActiveRecord::Base.uncached do
+          ActiveRecord::Base.connection.select_value(
+            "SELECT NULLIF(current_setting('app.current_user_id', true), '')"
+          )
+        end
       end
 
       private

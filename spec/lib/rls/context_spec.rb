@@ -53,6 +53,60 @@ RSpec.describe Rls::Context do
     expect(context_class.current_rls_user_id).to be_nil
   end
 
+  it "does not reuse cached query results across tenant contexts" do
+    connection = ActiveRecord::Base.connection
+
+    ActiveRecord::Base.cache do
+      expect(connection.query_cache_enabled).to be(true)
+
+      context_class.with_rls_user(10) do
+        expect(connection.query_cache_enabled).to be(false)
+        expect(connection.select_value("SELECT current_user_id()").to_i).to eq(10)
+      end
+
+      expect(connection.query_cache_enabled).to be(true)
+
+      context_class.with_rls_user(42) do
+        expect(connection.query_cache_enabled).to be(false)
+        expect(connection.select_value("SELECT current_user_id()").to_i).to eq(42)
+      end
+
+      expect(connection.query_cache_enabled).to be(true)
+    end
+  end
+
+  it "bypasses cached results when switching nested tenant contexts" do
+    connection = ActiveRecord::Base.connection
+
+    ActiveRecord::Base.cache do
+      context_class.with_rls_user(10) do
+        expect(connection.select_value("SELECT current_user_id()").to_i).to eq(10)
+
+        context_class.with_rls_user(42) do
+          expect(connection.select_value("SELECT current_user_id()").to_i).to eq(42)
+        end
+
+        expect(connection.select_value("SELECT current_user_id()").to_i).to eq(10)
+      end
+    end
+  end
+
+  it "restores query caching after a tenant block raises" do
+    connection = ActiveRecord::Base.connection
+
+    ActiveRecord::Base.cache do
+      expect do
+        context_class.with_rls_user(42) do
+          expect(connection.query_cache_enabled).to be(false)
+          raise "boom"
+        end
+      end.to raise_error("boom")
+
+      expect(connection.query_cache_enabled).to be(true)
+      expect(context_class.current_rls_user_id).to be_nil
+    end
+  end
+
   it "discards a connection with an untracked tenant setting inside an open transaction" do
     connection = ActiveRecord::Base.connection
     pool = ActiveRecord::Base.connection_pool

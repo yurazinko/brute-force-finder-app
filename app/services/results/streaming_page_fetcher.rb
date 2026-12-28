@@ -29,6 +29,7 @@ module Results
 
     def initialize(url, **_legacy_options)
       @url = url
+      @request_profile = HttpRequestProfile.new
     end
 
     # Raised for URLs we must never request (private/internal destinations). Permanent.
@@ -37,8 +38,9 @@ module Results
     def fetch
       @deadline = monotonic_now + TOTAL_DEADLINE_SECONDS
       body, response, truncated = fetch_stream
-      return captcha_result(response) if captcha_response?(response, body)
-      return http_error_result(response) unless successful_response?(response)
+      captcha_reason = CloudflareChallengeDetector.reason(response, body)
+      return captcha_result(response, captcha_reason) if captcha_reason
+      return http_error_result(response) unless successful_response?(response, body)
 
       extract_response_body(body, response, truncated)
     rescue UnsafeUrlError, Addressable::URI::InvalidURIError, URI::InvalidURIError => e
@@ -55,7 +57,7 @@ module Results
       Timeout.timeout(TOTAL_DEADLINE_SECONDS, FetchDeadlineExceeded) { stream_page_content(@url) }
     end
 
-    def stream_page_content(current_url, redirects_remaining = MAX_REDIRECTS)
+    def stream_page_content(current_url, redirects_remaining = MAX_REDIRECTS, referer: nil)
       check_deadline!
       raise "Too many HTTP redirects" if redirects_remaining.negative?
       unless Results::SafeUrlValidator.safe?(current_url)
@@ -64,7 +66,7 @@ module Results
 
       uri = URI.parse(Addressable::URI.parse(current_url).normalize.to_s)
       state = initial_stream_state
-      response = perform_stream_request(uri, state) || state.response_from_fragment
+      response = perform_stream_request(uri, state, referer) || state.response_from_fragment
 
       return follow_redirect(uri, response, redirects_remaining) if redirect_response?(response)
 
@@ -81,17 +83,21 @@ module Results
       )
     end
 
-    def perform_stream_request(uri, state)
+    def perform_stream_request(uri, state, referer)
       Results::TorHttpClient.get(
         uri,
-        headers: headers,
+        headers: @request_profile.headers(referer: referer),
         timeout: REQUEST_IO_TIMEOUT,
         stream_body: true,
-        follow_redirects: false
+        follow_redirects: false,
+        tor_proxy_host: @request_profile.tor_proxy_host
       ) do |chunk|
-        next if state.buffering_stopped
+        if state.buffering_stopped
+          state.truncated = true if chunk.present?
+          next
+        end
 
-        break if append_chunk(chunk, state) == :break
+        append_chunk(chunk, state)
       end
     end
 
@@ -99,20 +105,17 @@ module Results
       chunk_text = chunk.to_s
       remaining_bytes = MAX_BYTES - state.bytes_received
       state.body << chunk_text.byteslice(0, remaining_bytes) if remaining_bytes.positive?
+      state.truncated = true if chunk_text.bytesize > remaining_bytes
       state.bytes_received += chunk_text.bytesize
-      state.truncated = true if state.bytes_received >= MAX_BYTES
-
-      return unless state.truncated
-
-      state.response_from_fragment = fragment_http_response(chunk)
-      state.buffering_stopped = state.response_from_fragment.nil?
-      :break
+      state.response_from_fragment = fragment_http_response(chunk) if state.truncated
+      state.buffering_stopped = state.bytes_received >= MAX_BYTES
     end
 
     def follow_redirect(uri, response, redirects_remaining)
       location = response_header(response, "location")
-      redirect_url = Addressable::URI.join(uri.to_s, location.to_s).to_s
-      stream_page_content(redirect_url, redirects_remaining - 1)
+      redirect_uri = URI.parse(Addressable::URI.join(uri.to_s, location.to_s).normalize.to_s)
+      referer = RedirectReferrer.for(uri, redirect_uri)
+      stream_page_content(redirect_uri.to_s, redirects_remaining - 1, referer: referer)
     end
 
     def fragment_http_response(chunk)
@@ -122,8 +125,7 @@ module Results
     def response_header(response, name)
       return unless response
 
-      headers = response.respond_to?(:headers) ? response.headers : response
-      headers[name] || headers[name.downcase] || headers[name.upcase]
+      ResponseHeader.read(response, name)
     end
 
     def redirect_response?(response)
@@ -131,52 +133,45 @@ module Results
         response_header(response, "location").present?
     end
 
-    def successful_response?(response)
-      return true unless response
+    def successful_response?(response, body)
+      return !body.to_s.empty? if response.equal?(nil)
 
       response.code.to_i.between?(200, 299)
     end
 
-    def captcha_response?(response, body)
-      challenge_header = response_header(response, "cf-mitigated").to_s.casecmp("challenge").zero?
-      return true if challenge_header
-      return false if body.to_s.empty?
-
-      marker_present = body.to_s.match?(Results::PageFetcher::CAPTCHA_REGEX)
-      return false unless marker_present
-
-      status = response&.code.to_i
-      # A 2xx page is content, not a block. Cloudflare's JS-detections beacon
-      # (/cdn-cgi/challenge-platform/...) is embedded in ordinary 200 pages.
-      return false if status.between?(200, 299)
-
-      cloudflare = response_header(response, "server").to_s.downcase.include?("cloudflare")
-      blocked_status = [403, 429, 503].include?(status)
-      blocked_status || cloudflare
-    end
-
     def extract_response_body(body, response, truncated)
-      StreamingPageBodyProcessor.call(body, url: @url, response: response, truncated: truncated)
+      partial_response = response&.code.to_i == 206
+      StreamingPageBodyProcessor.call(body, url: @url, response: response, truncated: truncated || partial_response)
     end
 
-    def captcha_result(response)
-      empty_fetch_result(:captcha, response)
+    def captcha_result(response, reason)
+      log_response_status("Cloudflare challenge", response, reason)
+      empty_fetch_result(:captcha, response, captcha_reason: reason)
     end
 
     def http_error_result(response)
+      log_response_status("HTTP error", response)
       empty_fetch_result(:error, response)
+    end
+
+    def log_response_status(label, response, reason = nil)
+      host = Addressable::URI.parse(@url).host
+      details = ["host=#{host}", "status=#{response&.code}", ("reason=#{reason}" if reason)].compact.join(" ")
+      Rails.logger.info("[StreamingPageFetcher] #{label}: #{details}")
     end
 
     def error_result
       empty_fetch_result(:error)
     end
 
-    def empty_fetch_result(status, response = nil, permanent: false)
+    def empty_fetch_result(status, response = nil, permanent: false, captcha_reason: nil)
       PageFetcher::FetchResult.new(
         text: "",
         status: status,
         status_code: response&.code&.to_i,
-        permanent: permanent
+        permanent: permanent,
+        retry_after: RetryAfterParser.seconds(response_header(response, "retry-after")),
+        captcha_reason: captcha_reason
       )
     end
 
@@ -190,14 +185,6 @@ module Results
 
     def check_deadline!
       raise FetchDeadlineExceeded, "Total page-fetch deadline exceeded" if monotonic_now >= @deadline
-    end
-
-    def headers
-      {
-        "User-Agent" => Results::PageFetcher::USER_AGENTS.sample,
-        "Accept" => "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
-        "Accept-Language" => "en-US,en;q=0.9"
-      }
     end
   end
 end

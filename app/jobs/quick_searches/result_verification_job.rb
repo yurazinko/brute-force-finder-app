@@ -40,7 +40,7 @@ module QuickSearches
 
     def persist_outcome(outcome, result, attempt)
       if outcome.retryable && attempt < MAX_FETCH_ATTEMPTS
-        schedule_retry(attempt)
+        schedule_retry(attempt, outcome.fetch_result)
         return
       end
 
@@ -83,9 +83,10 @@ module QuickSearches
       false
     end
 
-    def schedule_retry(attempt)
-      delay = RETRY_DELAYS.fetch(attempt, RETRY_DELAYS.last)
-      self.class.perform_in(delay, token, user_id, url_hash, attempt + 1)
+    def schedule_retry(attempt, fetch_result)
+      default_delay = RETRY_DELAYS.fetch(attempt, RETRY_DELAYS.last)
+      server_delay = (fetch_result&.retry_after || 0).to_i.seconds
+      self.class.perform_in([default_delay, server_delay].max, token, user_id, url_hash, attempt + 1)
       @rescheduled = true
     end
 

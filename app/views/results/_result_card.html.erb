@@ -25,15 +25,8 @@
                        else
                          "Fetch failed: #{verification_status.split('_').last}"
                        end
-  match_label = if verification_status == "pending"
-                  "Preview / Metadata signals:"
-                elsif verification_status == "verified"
-                  "Page matches:"
-                elsif verification_status == "mismatch"
-                  "Fetched page signals:"
-                else
-                  "Recovered page signals:"
-                end
+  signal_presentation = Results::ResultSignalPresenter.call(result, search: search)
+  match_label = signal_presentation.label
 
   score = result.relevance_score.to_i
   score_badge_class = case
@@ -43,7 +36,7 @@
                       else                  "text-breeze-muted border-breeze-border"
                       end
 
-  keywords = Array(result.matched_keywords)
+  keywords = signal_presentation.keywords
 %>
 
 <div id="<%= card_id %>"
@@ -126,7 +119,7 @@
   </div>
 
   <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-    <div class="flex flex-wrap items-center gap-1.5">
+    <div class="flex flex-wrap items-center gap-1.5" data-signal-source="<%= signal_presentation.source %>">
       <span class="text-[11px] text-breeze-muted font-semibold uppercase tracking-wider"><%= match_label %></span>
       <% if keywords.any? %>
         <% keywords.each do |kw| %>

@@ -129,7 +129,11 @@ RSpec.describe Results::PageFetcher, type: :service do
       context "via Cloudflare response headers" do
         it "returns captcha status for a Cloudflare challenge marker on a blocked response" do
           stub_request(:get, target_url)
-            .to_return(status: 502, headers: { "Server" => "cloudflare" }, body: "cf-chl-xyz challenge")
+            .to_return(
+              status: 502,
+              headers: { "Server" => "cloudflare" },
+              body: "__cf_chl_tk=challenge-token challenge"
+            )
 
           result = fetch
           expect(result).to be_captcha_detected
