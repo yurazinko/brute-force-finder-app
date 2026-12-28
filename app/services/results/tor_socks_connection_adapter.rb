@@ -29,12 +29,16 @@ module Results
     def build_http_connection
       host = clean_host(uri.host)
       port = uri.port || (uri.scheme == "https" ? 443 : 80)
-
-      proxy_hosts = ENV.fetch("TOR_PROXY_HOSTS", "tor_1").split(",")
-      proxy_host = proxy_hosts.sample.strip
       proxy_port = Integer(ENV.fetch("TOR_PROXY_PORT", "9050"))
 
-      Net::HTTP.socks_proxy(proxy_host, proxy_port).new(host, port)
+      Net::HTTP.socks_proxy(resolve_proxy_host, proxy_port).new(host, port)
+    end
+
+    def resolve_proxy_host
+      return options[:tor_proxy_host] if options[:tor_proxy_host].present?
+
+      proxy_hosts = ENV.fetch("TOR_PROXY_HOSTS", "tor_1").split(",").filter_map { |h| h.strip.presence }
+      proxy_hosts.sample || "tor_1"
     end
 
     def configure_timeouts(http)

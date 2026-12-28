@@ -7,6 +7,12 @@ require_relative "../support/system_test_helpers"
 require_relative "../support/search_engine_http_helpers"
 
 RSpec.describe "Quick Search", type: :system do
+  let(:rls_context_class) do
+    Class.new do
+      include Rls::Context
+    end
+  end
+
   before do
     Sidekiq::Testing.fake!
     QuickSearches::ActivationJob.jobs.clear
@@ -152,10 +158,14 @@ RSpec.describe "Quick Search", type: :system do
 
       expect do
         click_button "Save Criteria"
-      end.to change(Search, :count).by(1)
+      end.to change {
+        rls_context_class.with_rls_user(user.id) { user.searches.count }
+      }.by(1)
 
-      campaign = user.searches.order(:id).last
-      imported = campaign.results.find_by!(url_hash: result_hash)
+      campaign, imported = rls_context_class.with_rls_user(user.id) do
+        campaign = user.searches.order(:id).last
+        [campaign, campaign.results.find_by!(url_hash: result_hash)]
+      end
 
       expect(imported.status).to eq("watched")
       expect(imported.acknowledged).to be(true)
@@ -189,10 +199,14 @@ RSpec.describe "Quick Search", type: :system do
 
       expect do
         click_button "Save Criteria"
-      end.to change(Search, :count).by(1)
+      end.to change {
+        rls_context_class.with_rls_user(user.id) { user.searches.count }
+      }.by(1)
 
-      campaign = user.searches.order(:id).last
-      imported = campaign.results.find_by!(url_hash: result_hash)
+      campaign, imported = rls_context_class.with_rls_user(user.id) do
+        campaign = user.searches.order(:id).last
+        [campaign, campaign.results.find_by!(url_hash: result_hash)]
+      end
       expect(imported).to have_attributes(
         relevance_score: 0,
         matched_keywords: [],

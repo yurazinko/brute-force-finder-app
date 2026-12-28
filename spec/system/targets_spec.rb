@@ -64,7 +64,7 @@ RSpec.describe "Targets", type: :system do
   def path_rule_title(mode)
     {
       "exact" => "Only this exact name",
-      "folder_wildcard" => "Any single page here (*)",
+      "folder_wildcard" => "Any word here (*)",
       "prefix_wildcard" => "A name beginning with this text",
       "deep_wildcard" => "Everything below (**)",
       "suffix_wildcard" => "Starts with this and anything deeper (*)"

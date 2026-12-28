@@ -29,6 +29,7 @@ x-app: &app
     DEGOOG_URLS: "http://degoog:4444"
     TOR_PROXY_HOSTS: "tor_1,tor_2,tor_3"
     TOR_PROXY_PORT: "9050"
+    RESULTS_FETCHER_USER_AGENT: "${RESULTS_FETCHER_USER_AGENT:-}"
   deploy:
     resources:
       limits:

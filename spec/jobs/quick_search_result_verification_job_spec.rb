@@ -334,6 +334,25 @@ RSpec.describe QuickSearches::ResultVerificationJob, type: :job do
     expect(Results::StreamingPageFetcher).to have_received(:fetch_and_match).once
   end
 
+  it "honours Retry-After when rescheduling a rate-limited page" do
+    allow(Results::DomainThrottle).to receive(:acquire?).and_return(true)
+    stub_request(:get, result_url).to_return(
+      status: 429,
+      headers: { "Retry-After" => "120" },
+      body: "Too many requests"
+    )
+    enqueue_verification
+
+    started_at = Time.current
+    perform_next_sidekiq_job(described_class, queue: "verifications")
+
+    scheduled_job = described_class.jobs.find { |job| job.fetch("args").fetch(3, 0) == 1 }
+    expect(scheduled_job).to be_present
+    expect(scheduled_job.fetch("at")).to be_within(5.seconds).of((started_at + 120.seconds).to_f)
+    expect(QuickSearch::Store.result(token, url_hash: url_hash))
+      .to include("verification_status" => "pending")
+  end
+
   it "marks the result as an error when the shared verifier raises unexpectedly" do
     allow(Results::PageVerifier).to receive(:call).and_raise(IOError, "unexpected verifier failure")
     enqueue_verification

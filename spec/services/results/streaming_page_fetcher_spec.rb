@@ -40,6 +40,25 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
   describe "#fetch" do
     subject(:fetch) { described_class.new(target_url).fetch }
 
+    it "does not treat an HTTP response with an empty streamed body as a missing response" do
+      response_class = Class.new do
+        attr_reader :code
+
+        def initialize
+          @code = 200
+        end
+
+        # HTTParty::Response overrides #nil? to reflect its body emptiness.
+        def nil?
+          true
+        end
+      end
+
+      result = described_class.new(target_url).send(:successful_response?, response_class.new, "")
+
+      expect(result).to be(true)
+    end
+
     before do
       allow(Resolv).to receive(:getaddresses).with("example.com").and_return(["93.184.216.34"])
     end
@@ -99,8 +118,66 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
       end
     end
 
+    context "when building outbound request headers" do
+      it "uses one stable, explicit user agent and does not invent an initial referrer" do
+        stub_request(:get, target_url).to_return(
+          status: 200,
+          body: "<html><body><main><article><h1>Platform engineer</h1>" \
+                "<p>Build reliable services and maintain production systems for engineering teams.</p>" \
+                "<p>Own monitoring, deployments, incident response and operational documentation.</p>" \
+                "</article></main></body></html>"
+        )
+
+        fetch
+
+        expected_agent = ENV["RESULTS_FETCHER_USER_AGENT"].presence || Results::PageFetcher::USER_AGENT
+        expect(a_request(:get, target_url).with do |request|
+          request.headers["User-Agent"] == expected_agent && !request.headers.key?("Referer")
+        end).to have_been_made.once
+      end
+
+      it "uses the actual redirecting page as the same-origin referrer and keeps the same user agent" do
+        redirect_url = "https://example.com/redirected-page"
+        stub_request(:get, target_url).to_return(status: 302, headers: { "Location" => redirect_url })
+        stub_request(:get, redirect_url).to_return(
+          status: 200,
+          body: "<html><body><main><article><h1>Platform engineer</h1>" \
+                "<p>Build reliable services and maintain production systems for engineering teams.</p>" \
+                "<p>Own monitoring, deployments, incident response and operational documentation.</p>" \
+                "</article></main></body></html>"
+        )
+
+        fetch
+
+        expected_agent = ENV["RESULTS_FETCHER_USER_AGENT"].presence || Results::PageFetcher::USER_AGENT
+        expect(a_request(:get, redirect_url).with(
+                 headers: { "Referer" => target_url, "User-Agent" => expected_agent }
+               )).to have_been_made.once
+      end
+
+      it "reduces cross-origin referrers to the source origin and omits them on HTTPS downgrade" do
+        cross_origin_url = "https://jobs.example.net/role"
+        stub_request(:get, target_url).to_return(status: 302, headers: { "Location" => cross_origin_url })
+        stub_request(:get, cross_origin_url).to_return(
+          status: 302, headers: { "Location" => "http://legacy.example.org/role" }
+        )
+        stub_request(:get, "http://legacy.example.org/role").to_return(status: 403, body: "Access denied")
+
+        fetch
+
+        expect(a_request(:get, cross_origin_url).with(headers: { "Referer" => "https://example.com/" }))
+          .to have_been_made.once
+        expect(a_request(:get, "http://legacy.example.org/role").with do |request|
+          !request.headers.key?("Referer")
+        end).to have_been_made.once
+      end
+    end
+
     context "when CAPTCHA indicator is detected in initial chunk" do
-      let(:captcha_chunk) { "<html><head><title>Just a moment...</title></head><body>cf-chl-xyz</body></html>" }
+      let(:captcha_chunk) do
+        "<html><head><title>Just a moment...</title></head>" \
+          "<body>__cf_chl_tk=challenge-token</body></html>"
+      end
 
       before do
         stub_request(:get, target_url).to_return(
@@ -114,8 +191,113 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
         result = fetch
 
         expect(result).to be_captcha_detected
+        expect(result.captcha_reason).to eq(:cloudflare_body_marker)
         expect(result.text).to be_empty
       end
+    end
+
+    context "when a Cloudflare 403 is not a challenge page" do
+      it "keeps an ordinary access-denied response as an HTTP error" do
+        stub_request(:get, target_url).to_return(
+          status: 403,
+          headers: { "Server" => "cloudflare", "cf-ray" => "test-ray-WAW" },
+          body: "<html><body><h1>Access denied</h1><p>Your request is not permitted.</p></body></html>"
+        )
+
+        result = fetch
+
+        expect(result.status).to eq(:error)
+        expect(result.status_code).to eq(403)
+        expect(result).not_to be_permanent
+        expect(result).not_to be_captcha_detected
+      end
+
+      it "recognizes the established cf-chl token when Cloudflare confirms a blocked response" do
+        stub_request(:get, target_url).to_return(
+          status: 403,
+          headers: { "Server" => "cloudflare", "cf-ray" => "test-ray-WAW" },
+          body: "<html><body><code>cf-chl-example</code><p>Access denied</p></body></html>"
+        )
+
+        result = fetch
+
+        expect(result).to be_captcha_detected
+        expect(result.captcha_reason).to eq(:cloudflare_body_marker)
+      end
+
+      it "does not treat the Cloudflare JavaScript-detection asset as a challenge marker" do
+        stub_request(:get, target_url).to_return(
+          status: 403,
+          headers: { "Server" => "cloudflare", "cf-ray" => "test-ray-WAW" },
+          body: '<html><body><script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>' \
+                "<p>Access denied</p></body></html>"
+        )
+
+        result = fetch
+
+        expect(result.status).to eq(:error)
+        expect(result).not_to be_captcha_detected
+      end
+
+      it "requires a distinctive challenge marker rather than generic JavaScript instructions" do
+        stub_request(:get, target_url).to_return(
+          status: 403,
+          headers: { "Server" => "cloudflare" },
+          body: "Enable JavaScript and cookies to continue."
+        )
+
+        expect(fetch).not_to be_captcha_detected
+      end
+    end
+
+    it "recognizes Cloudflare's explicit cf-mitigated challenge header even without a body" do
+      stub_request(:get, target_url).to_return(
+        status: 403,
+        headers: { "cf-mitigated" => "challenge" },
+        body: ""
+      )
+
+      result = fetch
+
+      expect(result).to be_captcha_detected
+      expect(result.captcha_reason).to eq(:cf_mitigated_header)
+    end
+
+    it "recognizes the authoritative Cloudflare challenge header regardless of HTTP status" do
+      stub_request(:get, target_url).to_return(
+        status: 200,
+        headers: { "cf-mitigated" => "challenge" },
+        body: "<html><body><h1>Checking your browser</h1></body></html>"
+      )
+
+      result = fetch
+
+      expect(result).to be_captcha_detected
+      expect(result.captcha_reason).to eq(:cf_mitigated_header)
+    end
+
+    it "does not classify Cloudflare analytics assets as a challenge on an ordinary 403" do
+      stub_request(:get, target_url).to_return(
+        status: 403,
+        headers: { "Server" => "cloudflare", "cf-ray" => "test-ray-WAW" },
+        body: '<html><body><script src="https://static.cloudflareinsights.com/beacon.min.js"></script>' \
+              "<h1>Access denied</h1><p>The requested resource is not available.</p></body></html>"
+      )
+
+      result = fetch
+
+      expect(result.status).to eq(:error)
+      expect(result).not_to be_captcha_detected
+    end
+
+    it "treats a missing HTTP response as a fetch error instead of an empty page" do
+      allow(Results::TorHttpClient).to receive(:get).and_return(nil)
+
+      result = fetch
+
+      expect(result.status).to eq(:error)
+      expect(result.status_code).to be_nil
+      expect(result.text).to be_empty
     end
 
     context "when the server returns a CAPTCHA or challenge status" do
@@ -135,20 +317,21 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
     context "when Cloudflare returns a non-success response" do
       before do
         stub_request(:get, target_url)
-          .to_return(status: 502, headers: { "Server" => "cloudflare" }, body: "cf-chl-xyz challenge")
+          .to_return(status: 502, headers: { "Server" => "cloudflare" }, body: "__cf_chl_tk=challenge-token challenge")
       end
 
       it "treats the response as a CAPTCHA challenge" do
         result = fetch
 
         expect(result).to be_captcha_detected
+        expect(result.captcha_reason).to eq(:cloudflare_body_marker)
         expect(result.status_code).to eq(502)
       end
     end
 
     context "when a large first chunk contains a CAPTCHA marker" do
       before do
-        body = "<html><body>#{'a' * 20_000} cf-chl-xyz#{'b' * 20_000}</body></html>"
+        body = "<html><body>#{'a' * 20_000} __cf_chl_tk=challenge-token#{'b' * 20_000}</body></html>"
         stub_request(:get, target_url).to_return(status: 403, headers: { "Server" => "cloudflare" }, body: body)
       end
 
@@ -213,6 +396,70 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
       end
     end
 
+    context "when a server mislabels HTML as binary content" do
+      it "sniffs the HTML document and extracts its content" do
+        stub_request(:get, target_url).to_return(
+          status: 200,
+          headers: { "Content-Type" => "application/octet-stream" },
+          body: "\uFEFF<!-- cache metadata -->\n<!doctype html><html><body><main><article>" \
+                "<h1>Platform engineer</h1><p>Build reliable services and maintain production systems.</p>" \
+                "<p>Own monitoring, deployments, incident response and documentation.</p>" \
+                "</article></main></body></html>".b
+        )
+
+        result = fetch
+
+        expect(%i[verified degraded]).to include(result.status)
+        expect(result.content_type).to eq("text/html")
+        expect(result.text).to include("platform engineer")
+      end
+    end
+
+    it "decodes mislabelled HTML according to its declared character set" do
+      html = "<html><body><main><article><h1>Caf\xE9 engineer</h1>" \
+             "<p>Build reliable services and maintain production systems for teams.</p>" \
+             "<p>Own monitoring, deployments and operational documentation.</p></article></main></body></html>".b
+      stub_request(:get, target_url).to_return(
+        status: 200,
+        headers: { "Content-Type" => "application/octet-stream; charset=ISO-8859-1" },
+        body: html
+      )
+
+      result = fetch
+
+      expect(%i[verified degraded]).to include(result.status)
+      expect(result.text).to include("café engineer")
+    end
+
+    it "marks HTTP 206 partial content as degraded rather than fully verified" do
+      stub_request(:get, target_url).to_return(
+        status: 206,
+        headers: { "Content-Type" => "text/html", "Content-Range" => "bytes 0-499/1500" },
+        body: "<html><body><main><article><h1>Platform engineer</h1>" \
+              "<p>Build reliable services and maintain production systems for teams.</p>" \
+              "<p>Own monitoring, deployments and documentation.</p></article></main></body></html>"
+      )
+
+      result = fetch
+
+      expect(result.status).to eq(:degraded)
+      expect(result.truncated).to be(true)
+    end
+
+    it "captures Retry-After so callers can avoid retrying a rate-limited host too early" do
+      stub_request(:get, target_url).to_return(
+        status: 429,
+        headers: { "Retry-After" => "120" },
+        body: "Too many requests"
+      )
+
+      result = fetch
+
+      expect(result.status).to eq(:error)
+      expect(result.retry_after).to eq(120)
+      expect(result).not_to be_captcha_detected
+    end
+
     context "when response exceeds MAX_BYTES limit" do
       let(:huge_chunk) do
         "<html><body><main><article><h1>Infrastructure engineer opportunity</h1>" \
@@ -231,6 +478,19 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
         expect(result.status).to eq(:degraded)
         expect(result.truncated).to be(true)
         expect(result.text.bytesize).to be <= described_class::MAX_BYTES
+      end
+
+      it "does not label a response truncated solely because its size equals the limit" do
+        exact_body = "x" * described_class::MAX_BYTES
+        stub_request(:get, target_url).to_return(
+          status: 200,
+          headers: { "Content-Type" => "text/plain" },
+          body: exact_body
+        )
+
+        result = fetch
+
+        expect(result.truncated).to be(false)
       end
     end
 

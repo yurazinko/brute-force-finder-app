@@ -54,7 +54,7 @@ const segmentMenuOptions = (isLast: boolean): SegmentMenuOption[] => {
     },
     {
       mode: "folder_wildcard",
-      title: "Any single page here (*)",
+      title: "Any word here (*)",
       description: "Matches one page or folder right at this spot, without going deeper.",
       symbol: "📃",
     },
@@ -91,7 +91,7 @@ const segmentMenuOptions = (isLast: boolean): SegmentMenuOption[] => {
 const segmentDisplayLabel = (segment: Segment): string => {
   switch (segment.mode) {
     case "folder_wildcard":
-      return "Any single page (*)"
+      return "Any word (*)"
     case "prefix_wildcard":
       return `Starts with “${segment.value || "item"}” (*)`
     case "deep_wildcard":

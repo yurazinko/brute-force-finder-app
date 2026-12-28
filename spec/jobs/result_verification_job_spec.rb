@@ -233,6 +233,7 @@ RSpec.describe Results::VerificationJob, type: :job do
           Results::PageFetcher::FetchResult,
           status: :captcha,
           text: "",
+          retry_after: nil,
           captcha_detected?: true
         )
       end
@@ -282,6 +283,7 @@ RSpec.describe Results::VerificationJob, type: :job do
           Results::PageFetcher::FetchResult,
           status: :error,
           text: "",
+          retry_after: nil,
           captcha_detected?: false
         )
       end
@@ -299,12 +301,13 @@ RSpec.describe Results::VerificationJob, type: :job do
   end
 
   describe "retry budget and scheduling" do
-    def stub_fetch(status:, status_code: nil, permanent: false)
+    def stub_fetch(status:, status_code: nil, permanent: false, retry_after: nil)
       failed = instance_double(
         Results::PageFetcher::FetchResult,
         status: status,
         text: "",
         status_code: status_code,
+        retry_after: retry_after,
         captcha_detected?: status == :captcha,
         permanent?: permanent
       )
@@ -315,6 +318,15 @@ RSpec.describe Results::VerificationJob, type: :job do
       stub_fetch(status: :error)
 
       expect(described_class).to receive(:perform_in).with(30.seconds, result.id, nil, 1)
+      described_class.new.perform(result.id)
+
+      expect(result.reload.verification_attempts).to eq(0)
+    end
+
+    it "honours Retry-After when the server asks for a longer cooldown" do
+      stub_fetch(status: :error, status_code: 429, retry_after: 300)
+
+      expect(described_class).to receive(:perform_in).with(5.minutes, result.id, nil, 1)
       described_class.new.perform(result.id)
 
       expect(result.reload.verification_attempts).to eq(0)
@@ -340,6 +352,27 @@ RSpec.describe Results::VerificationJob, type: :job do
 
       expect(result.verification_attempts).to eq(described_class::SWEEP_BACKOFFS.size + 1)
       expect(result.next_verification_at).to be_nil
+    end
+
+    it "records a plain HTTP 403 as an error rather than a CAPTCHA" do
+      result.update!(matched_keywords: ["ruby"], relevance_score: 50)
+      stub_fetch(status: :error, status_code: 403)
+
+      described_class.new.perform(result.id, nil, described_class::MAX_FETCH_ATTEMPTS)
+      result.reload
+
+      expect(result.verification_status).to eq("unverified_error")
+      expect(result.relevance_score).to eq(0)
+      expect(result.matched_keywords).to be_empty
+    end
+
+    it "keeps the sweep retry behind Retry-After when the server asks for a longer cooldown" do
+      stub_fetch(status: :error, status_code: 429, retry_after: 7_200)
+
+      described_class.new.perform(result.id, nil, described_class::MAX_FETCH_ATTEMPTS)
+      result.reload
+
+      expect(result.next_verification_at).to be_within(5.seconds).of(2.hours.from_now)
     end
 
     it "does not retry or reschedule permanent failures such as 404" do
