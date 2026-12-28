@@ -4,7 +4,7 @@ module Results
   class VerificationJob < ApplicationJob
     sidekiq_options queue: :verifications, retry: 0
 
-    # In-job retry chain for transient fetch failures (network, 5xx, CAPTCHA).
+    # Retry transient fetch failures (network, throttling, access denial, 5xx, explicit challenges).
     MAX_FETCH_ATTEMPTS = 3
     RETRY_DELAYS = [30.seconds, 2.minutes, 10.minutes].freeze
 
@@ -41,7 +41,7 @@ module Results
       result.update_columns(next_verification_at: Time.current + CLAIM_LEASE)
       outcome = Results::PageVerifier.call(result, search: result.search)
       if outcome.retryable && attempt < MAX_FETCH_ATTEMPTS
-        schedule_retry(result.id, user_id, attempt)
+        schedule_retry(result.id, user_id, attempt, outcome.fetch_result)
         return
       end
 
@@ -70,9 +70,15 @@ module Results
       false
     end
 
-    def schedule_retry(result_id, user_id, attempt)
-      delay = RETRY_DELAYS.fetch(attempt, RETRY_DELAYS.last)
+    def schedule_retry(result_id, user_id, attempt, fetch_result)
+      delay = retry_delay(attempt, fetch_result)
       self.class.perform_in(delay, result_id, user_id, attempt + 1)
+    end
+
+    def retry_delay(attempt, fetch_result)
+      default_delay = RETRY_DELAYS.fetch(attempt, RETRY_DELAYS.last)
+      server_delay = (fetch_result&.retry_after || 0).to_i.seconds
+      [default_delay, server_delay].max
     end
 
     def final_attributes(result, outcome)
@@ -88,6 +94,8 @@ module Results
 
       attempts = result.verification_attempts + 1
       backoff = SWEEP_BACKOFFS[attempts - 1]
+      server_delay = (outcome.fetch_result&.retry_after || 0).to_i.seconds
+      backoff = [backoff, server_delay].max if backoff
       { verification_attempts: attempts, next_verification_at: backoff && (Time.current + backoff) }
     end
 

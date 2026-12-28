@@ -65,6 +65,16 @@ RSpec.describe Results::TorSocksConnectionAdapter, type: :adapter do
       end
     end
 
+    context "when a fetch supplies a sticky Tor proxy host" do
+      let(:options) { { timeout: 5, tor_proxy_host: "tor_2" } }
+
+      it "uses that proxy host instead of selecting another node for each redirect" do
+        expect(Net::HTTP).to receive(:socks_proxy).with("tor_2", 9050).and_return(net_http_proxy_class)
+
+        adapter.connection
+      end
+    end
+
     context "when custom TOR_PROXY_PORT is provided" do
       before do
         allow(ENV).to receive(:fetch).and_call_original

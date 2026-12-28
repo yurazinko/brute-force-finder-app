@@ -63,4 +63,16 @@ RSpec.describe Results::PageVerifier, type: :service do
       end
     end
   end
+
+  describe "ordinary HTTP access denials" do
+    let(:fetch_result) do
+      Results::PageFetcher::FetchResult.new(text: "", status: :error, status_code: 403)
+    end
+
+    it "keeps a plain 403 as a retryable HTTP error rather than a CAPTCHA" do
+      expect(outcome.retryable).to be(true)
+      expect(outcome.fetch_result.status).to eq(:error)
+      expect(outcome.fetch_result).not_to be_captcha_detected
+    end
+  end
 end

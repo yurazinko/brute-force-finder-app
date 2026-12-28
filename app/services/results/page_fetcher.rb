@@ -4,12 +4,15 @@ module Results
   class PageFetcher
     MAX_BODY_SIZE = 2 * 1024 * 1024
 
-    # Deliberately specific challenge markers. A normal page containing a
-    # reCAPTCHA/hCaptcha widget is not, by itself, a blocked page.
+    # Only distinctive Cloudflare interstitial markers belong here. Generic
+    # JavaScript notices, challenge-platform asset URLs, and CAPTCHA widgets can
+    # appear on otherwise usable pages and must not classify a response as CAPTCHA.
     CAPTCHA_INDICATORS = [
-      "cf-chl-", "cf-challenge", "cf-browser-verification", "challenge-platform",
-      "checking your browser", "attention required! | cloudflare",
-      "enable javascript and cookies to continue"
+      "cf-chl-",
+      "cf-challenge",
+      "cf-browser-verification",
+      "__cf_chl_tk",
+      "cf_chl_opt"
     ].freeze
 
     CAPTCHA_REGEX = Regexp.new(
@@ -17,18 +20,19 @@ module Results
       Regexp::IGNORECASE
     ).freeze
 
-    USER_AGENTS = [
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " \
-      "(KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
-      "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0"
-    ].freeze
+    # Identify the crawler honestly instead of rotating stale browser identities.
+    # Operators can supply a descriptive contact URL via RESULTS_FETCHER_USER_AGENT.
+    USER_AGENT = "Mozilla/5.0 (compatible; BruteForceFinder/1.0; " \
+                 "+https://github.com/yurazinko/brute-force-finder-app)"
+    # Keep the former plural constant available to existing callers.
+    USER_AGENTS = [USER_AGENT].freeze
 
     # HTTP statuses that will not change on a retry (gone / invalid / needs login).
     PERMANENT_HTTP_STATUSES = [400, 401, 404, 410, 451].freeze
 
     FetchResult = Struct.new(
-      :text, :status, :extraction_source, :truncated, :status_code, :content_type, :permanent,
+      :text, :status, :extraction_source, :truncated, :status_code, :content_type,
+      :permanent, :retry_after, :captcha_reason,
       keyword_init: true
     ) do
       # An error that retrying cannot fix: dead page, or a URL we refuse to / cannot fetch.

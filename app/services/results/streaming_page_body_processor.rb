@@ -3,11 +3,12 @@
 module Results
   class StreamingPageBodyProcessor
     HTML_DOCUMENT_PATTERN = /
-      \A\s*(?:
+      \A(?:\uFEFF)?\s*(?:<!--.*?-->\s*)*(?:
         <!doctype\s+html|
+        <\?xml\b.*?\?>\s*(?:<!--.*?-->\s*)*<html\b|
         <(?:html|head|body|main|article|section|div|p|h[1-6]|ul|ol|li|table|header|footer|nav)\b
       )
-    /ix
+    /imx
 
     def self.call(body, url:, response:, truncated:)
       new(body, url: url, response: response, truncated: truncated).call
@@ -36,7 +37,10 @@ module Results
     private
 
     def resolved_content_type
-      declared_type.presence || sniff_content_type
+      type = declared_type
+      return sniff_content_type if type.blank? || type == "application/octet-stream"
+
+      type
     end
 
     def declared_type
@@ -47,8 +51,7 @@ module Results
       return "application/pdf" if @body.start_with?("%PDF-")
       return "text/html" if html_document?
 
-      utf8_body = @body.dup.force_encoding(Encoding::UTF_8)
-      return "application/octet-stream" unless utf8_body.valid_encoding? && utf8_body.exclude?("\0")
+      return "application/octet-stream" unless valid_utf8_body?
 
       "text/plain"
     end
@@ -60,13 +63,13 @@ module Results
     end
 
     def html_result(type)
-      extraction = MainContentExtractor.call(@body, url: @url)
+      extraction = MainContentExtractor.call(html_body, url: @url)
       PageFetcher::FetchResult.new(
         text: extraction.text,
         status: extraction_status(extraction),
         extraction_source: extraction.source,
         truncated: @truncated,
-        status_code: @response&.code.to_i,
+        status_code: @response&.code&.to_i,
         content_type: type
       )
     end
@@ -83,7 +86,7 @@ module Results
         status: status,
         extraction_source: :plain_text,
         truncated: @truncated,
-        status_code: @response&.code.to_i,
+        status_code: @response&.code&.to_i,
         content_type: type
       )
     end
@@ -92,7 +95,7 @@ module Results
       PageFetcher::FetchResult.new(
         text: "",
         status: :unsupported_content_type,
-        status_code: @response&.code.to_i,
+        status_code: @response&.code&.to_i,
         content_type: type
       )
     end
@@ -105,14 +108,34 @@ module Results
     end
 
     def html_document?
-      @body.match?(HTML_DOCUMENT_PATTERN)
+      html_body.match?(HTML_DOCUMENT_PATTERN)
+    end
+
+    def html_body
+      utf8_body
+    end
+
+    def valid_utf8_body?
+      utf8_body.exclude?("\0")
+    end
+
+    def utf8_body
+      body = @body.dup
+      body.force_encoding(declared_charset || Encoding::UTF_8) if body.encoding == Encoding::BINARY
+      body.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+    end
+
+    def declared_charset
+      charset = response_header("content-type").to_s[/\bcharset\s*=\s*["']?([^;\s"']+)/i, 1]
+      Encoding.find(charset) if charset.present?
+    rescue ArgumentError
+      nil
     end
 
     def response_header(name)
       return unless @response
 
-      headers = @response.respond_to?(:headers) ? @response.headers : @response
-      headers[name] || headers[name.downcase] || headers[name.upcase]
+      ResponseHeader.read(@response, name)
     end
   end
 end
