@@ -111,6 +111,12 @@ RSpec.describe SearchEngines::Yacy::Api::PeerClient, type: :service do
       it "returns formatted result payload" do
         result = client.send(:perform_request, instance1)
 
+        # YaCy appends the full search options as query parameters.
+        endpoint_pattern = /\A#{Regexp.escape("#{instance1}/yacysearch.json")}(?:\?.*)?\z/
+        expect(WebMock).to(have_requested(:get, endpoint_pattern).with do |request|
+          request.headers["User-Agent"] == RequestIdentity.user_agent &&
+            request.headers["Accept"] == "application/json"
+        end)
         expect(result).to eq(
           success: true,
           data: [
@@ -129,7 +135,7 @@ RSpec.describe SearchEngines::Yacy::Api::PeerClient, type: :service do
     context "when YaCy returns an HTTP error (e.g., 500)" do
       before do
         stub_request(:get, %r{#{instance1}/yacysearch\.json})
-          .to_return(status: 500)
+          .to_return(status: 500, headers: { "Retry-After" => "120" })
       end
 
       it "returns error hash and marks instance as dead" do
@@ -137,6 +143,7 @@ RSpec.describe SearchEngines::Yacy::Api::PeerClient, type: :service do
 
         expect(result).to eq(success: false, error: "HTTP 500")
         expect(redis.exists?("yacy:dead:#{instance1}")).to be_truthy
+        expect(redis.ttl("yacy:dead:#{instance1}")).to be_between(110, 120)
       end
     end
 

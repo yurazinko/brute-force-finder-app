@@ -103,8 +103,31 @@ module SearchEngines
       res.is_a?(Integer) ? res.positive? : res
     end
 
-    def triaged_as_dead(instance)
-      @redis.setex("#{redis_dead_prefix}#{instance}", CIRCUIT_BREAKER_TTL, "dead")
+    def triaged_as_dead(instance, expires_in: CIRCUIT_BREAKER_TTL)
+      ttl = expires_in.to_i.clamp(1, Results::RetryAfterParser::MAX_SECONDS)
+      @redis.setex("#{redis_dead_prefix}#{instance}", ttl, "dead")
+    end
+
+    def triage_response(instance, response)
+      retry_after = Results::RetryAfterParser.seconds(
+        Results::ResponseHeader.read(response, "retry-after")
+      )
+      cooldown = retry_after || CIRCUIT_BREAKER_TTL
+      triaged_as_dead(instance, expires_in: cooldown)
+      cooldown
+    end
+
+    def handle_unavailable_response(instance, response)
+      cooldown = triage_response(instance, response)
+      Rails.logger.warn(
+        "[#{logger_tag}] Instance #{instance} returned HTTP #{response.code}; " \
+        "cooling down for #{cooldown}s"
+      )
+      { success: false, error: "HTTP #{response.code}" }
+    end
+
+    def request_headers(accept: "application/json", content_type: nil)
+      RequestIdentity.headers(accept: accept, content_type: content_type)
     end
 
     def max_retries_count = MAX_RETRIES

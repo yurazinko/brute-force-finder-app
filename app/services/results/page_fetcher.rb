@@ -20,10 +20,8 @@ module Results
       Regexp::IGNORECASE
     ).freeze
 
-    # Identify the crawler honestly instead of rotating stale browser identities.
-    # Operators can supply a descriptive contact URL via RESULTS_FETCHER_USER_AGENT.
-    USER_AGENT = "Mozilla/5.0 (compatible; BruteForceFinder/1.0; " \
-                 "+https://github.com/yurazinko/brute-force-finder-app)"
+    # Identify the crawler honestly; do not impersonate a browser or rotate identities.
+    USER_AGENT = RequestIdentity.user_agent.freeze
     # Keep the former plural constant available to existing callers.
     USER_AGENTS = [USER_AGENT].freeze
 

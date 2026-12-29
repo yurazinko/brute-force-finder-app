@@ -26,7 +26,11 @@
                          "Fetch failed: #{verification_status.split('_').last}"
                        end
   signal_presentation = Results::ResultSignalPresenter.call(result, search: search)
-  match_label = signal_presentation.label
+  match_label = if signal_presentation.source == "search-preview"
+                  "Search preview signals (unverified):"
+                else
+                  signal_presentation.label
+                end
 
   score = result.relevance_score.to_i
   score_badge_class = case

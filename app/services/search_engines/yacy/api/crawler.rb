@@ -36,7 +36,7 @@ module SearchEngines
             "#{instance}#{CRAWLER_ENDPOINT}",
             body: build_crawler_params,
             digest_auth: auth_credentials,
-            headers: { "Content-Type" => "application/x-www-form-urlencoded" },
+            headers: request_headers(accept: "*/*", content_type: "application/x-www-form-urlencoded"),
             timeout: TIMEOUT
           )
 
@@ -134,8 +134,11 @@ module SearchEngines
             Rails.logger.info("#{logger_tag} Successfully dispatched crawl for #{@query} to #{instance}")
             { success: true, data: { instance: instance, status: response.code } }
           else
-            Rails.logger.warn("#{logger_tag} Instance #{instance} returned error status #{response.code}")
-            triaged_as_dead(instance)
+            cooldown = triage_response(instance, response)
+            Rails.logger.warn(
+              "#{logger_tag} Instance #{instance} returned error status #{response.code}; " \
+              "cooling down for #{cooldown}s"
+            )
             { success: false, error: "HTTP #{response.code}" }
           end
         end

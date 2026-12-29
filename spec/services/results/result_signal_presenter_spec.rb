@@ -29,7 +29,7 @@ RSpec.describe Results::ResultSignalPresenter do
       presentation = described_class.call(result, search: search)
 
       expect(presentation).to have_attributes(
-        label: "Search preview signals (unverified):",
+        label: "Search preview signals:",
         keywords: ["ruby on rails"],
         source: "search-preview"
       )

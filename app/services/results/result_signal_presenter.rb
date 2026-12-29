@@ -24,9 +24,7 @@ module Results
       return presentation(label_for_status, [], "none") unless unverified?
 
       preview_matches = preview_keywords
-      if preview_matches.any?
-        return presentation("Search preview signals (unverified):", preview_matches, "search-preview")
-      end
+      return presentation("Search preview signals:", preview_matches, "search-preview") if preview_matches.any?
 
       presentation(label_for_status, [], "none")
     end
@@ -39,7 +37,7 @@ module Results
 
     def label_for_status
       case @result.verification_status.to_s
-      when "pending" then "Preview / Metadata signals:"
+      when "pending" then "Metadata signals:"
       when "verified" then "Page matches:"
       when "mismatch" then "Fetched page signals:"
       else "Recovered page signals:"

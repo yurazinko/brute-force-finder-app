@@ -8,16 +8,12 @@ module Results
     attr_reader :tor_proxy_host
 
     def initialize(user_agent: nil, proxy_hosts: nil)
-      @user_agent = user_agent.presence || ENV["RESULTS_FETCHER_USER_AGENT"].presence || PageFetcher::USER_AGENT
+      @user_agent = user_agent.presence || RequestIdentity.user_agent
       @tor_proxy_host = select_proxy_host(proxy_hosts || ENV.fetch("TOR_PROXY_HOSTS", "tor_1"))
     end
 
     def headers(referer: nil)
-      request_headers = {
-        "User-Agent" => @user_agent,
-        "Accept" => DEFAULT_ACCEPT,
-        "Accept-Language" => "en-US,en;q=0.9"
-      }
+      request_headers = RequestIdentity.headers(accept: DEFAULT_ACCEPT).merge("User-Agent" => @user_agent)
       request_headers["Referer"] = referer if referer.present?
       request_headers
     end

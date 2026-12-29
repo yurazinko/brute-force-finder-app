@@ -163,6 +163,12 @@ The development image installs the Ruby and JavaScript dependencies. When the Ra
 
 Open [http://localhost:3000](http://localhost:3000). Create an account to use saved campaigns, target management, the persistent results inbox, analytics, and data transfer. Quick Search is also available from the main page.
 
+Run this command once after the first launch to set up automatic container updates.
+
+```bash
+bin/install-container-updater-cron
+```
+
 To inspect application and worker logs:
 
 ```bash

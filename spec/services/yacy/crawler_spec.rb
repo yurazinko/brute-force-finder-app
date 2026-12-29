@@ -184,7 +184,10 @@ RSpec.describe SearchEngines::Yacy::Api::Crawler do
 
       expect(response).to include(success: true, data: include(status: 200))
       expect(node_urls).to include(dispatched_url)
-      expect(stub_request(:post, "#{dispatched_url}/Crawler_p.html")).to have_been_requested.once
+      expect(stub_request(:post, "#{dispatched_url}/Crawler_p.html").with do |request|
+        request.headers["User-Agent"] == RequestIdentity.user_agent &&
+          request.headers["Content-Type"] == "application/x-www-form-urlencoded"
+      end).to have_been_requested.once
     end
 
     it "marks a node dead after repeated HTTP failures and returns an error" do

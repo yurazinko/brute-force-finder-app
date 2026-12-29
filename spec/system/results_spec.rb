@@ -120,7 +120,14 @@ RSpec.describe "Results", type: :system do
       verification_status: "unverified_error"
     )
     SearchCampaigns::LifecycleNotifier.broadcast_result_update(result)
-    expect(page).to have_css("#result_#{result.id}", text: /Search preview signals \(unverified\)/i)
+
+    within("#result_#{result.id}") do
+      expect(page).to have_css("[data-signal-source='search-preview']")
+      expect(page).to have_text(/Search preview signals/i)
+      expect(page).to have_text(/Fetch failed: error/i)
+      expect(page).to have_css("span", text: "ruby", exact_text: true)
+      expect(page).to have_css("span", text: "developer", exact_text: true)
+    end
 
     counts = Results::Counters.calculate_filtered(
       search.results,
@@ -156,7 +163,7 @@ RSpec.describe "Results", type: :system do
 
     within("#result_#{result.id}") do
       expect(page).to have_css("[data-signal-source='search-preview']")
-      expect(page).to have_text("SEARCH PREVIEW SIGNALS (UNVERIFIED):")
+      expect(page).to have_text(/Search preview signals \(unverified\):/i)
       expect(page).to have_css("span", text: "ruby on rails", exact_text: true)
       expect(page).not_to have_css("span", text: "worldwide", exact_text: true)
       expect(page).not_to have_css("span", text: "anywhere", exact_text: true)

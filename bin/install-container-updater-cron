@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CRONTAB_BIN="${CRONTAB_BIN:-crontab}"
+BEGIN_MARKER="# BEGIN brute-force-finder container updaters"
+END_MARKER="# END brute-force-finder container updaters"
+
+if ! command -v "$CRONTAB_BIN" >/dev/null 2>&1; then
+  echo "crontab command not found. Install your OS cron package first." >&2
+  exit 1
+fi
+if ! command -v docker >/dev/null 2>&1; then
+  echo "docker command not found in PATH" >&2
+  exit 1
+fi
+if ! command -v flock >/dev/null 2>&1; then
+  echo "flock command not found (install util-linux)" >&2
+  exit 1
+fi
+if [[ "$PROJECT_ROOT" == *'%'* || "$PATH" == *'%'* ]]; then
+  echo "Project path and PATH cannot contain '%' because cron treats it as a newline separator" >&2
+  exit 2
+fi
+
+mkdir -p "$PROJECT_ROOT/log/container-updaters" "$PROJECT_ROOT/tmp/container-updaters"
+
+TEMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TEMP_DIR"' EXIT
+CURRENT_CRONTAB="$TEMP_DIR/current"
+FILTERED_CRONTAB="$TEMP_DIR/filtered"
+NEW_CRONTAB="$TEMP_DIR/new"
+
+if "$CRONTAB_BIN" -l > "$CURRENT_CRONTAB" 2>/dev/null; then
+  :
+else
+  : > "$CURRENT_CRONTAB"
+fi
+
+awk -v begin="$BEGIN_MARKER" -v end="$END_MARKER" '
+  $0 == begin { managed = 1; next }
+  $0 == end { managed = 0; next }
+  !managed { print }
+' "$CURRENT_CRONTAB" > "$FILTERED_CRONTAB"
+
+printf -v quoted_root '%q' "$PROJECT_ROOT"
+printf -v quoted_path '%q' "$PATH"
+{
+  cat "$FILTERED_CRONTAB"
+  printf '\n%s\n' "$BEGIN_MARKER"
+  printf 'CRON_TZ=UTC\n'
+  while read -r minute hour service; do
+    [[ -z "${minute:-}" || "$minute" == \#* ]] && continue
+    case "$service" in
+      degoog|fourget|searxng|yacy) ;;
+      *) echo "Unknown service in config/container_updaters.cron: $service" >&2; exit 2 ;;
+    esac
+    printf '%s %s * * * PATH=%s %s/script/container_updaters/%s >> %s/log/container-updaters/%s.log 2>&1\n' \
+      "$minute" "$hour" "$quoted_path" "$quoted_root" "$service" "$quoted_root" "$service"
+  done < "$PROJECT_ROOT/config/container_updaters.cron"
+  printf '%s\n' "$END_MARKER"
+} > "$NEW_CRONTAB"
+
+"$CRONTAB_BIN" "$NEW_CRONTAB"
+echo "Installed container-updater cron entries for $PROJECT_ROOT (UTC)."
+echo "Inspect with: $CRONTAB_BIN -l"

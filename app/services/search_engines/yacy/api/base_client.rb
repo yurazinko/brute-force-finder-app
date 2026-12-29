@@ -17,6 +17,7 @@ module SearchEngines
         def query_options
           {
             timeout: max_timeout,
+            headers: request_headers,
             query: {
               query: build_formatted_query,
               maximumRecords: 60,
@@ -72,8 +73,11 @@ module SearchEngines
 
         def handle_response(response, instance)
           unless response.code == 200
-            Rails.logger.warn("[#{logger_tag}] YaCy instance #{instance} returned error status #{response.code}")
-            triaged_as_dead(instance)
+            cooldown = triage_response(instance, response)
+            Rails.logger.warn(
+              "[#{logger_tag}] YaCy instance #{instance} returned error status #{response.code}; " \
+              "cooling down for #{cooldown}s"
+            )
             return { success: false, error: "HTTP #{response.code}" }
           end
 
