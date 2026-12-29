@@ -87,6 +87,10 @@ RSpec.describe SearchEngines::Fourget::Api::TorClient, type: :service do
         }
 
         expect(described_class.new(query).execute).to eq(expected_result)
+        expect(WebMock).to(have_requested(:get, %r{fourget_\d:80/api/v1/web}).with do |request|
+          request.headers["User-Agent"] == RequestIdentity.user_agent &&
+            request.headers["Accept"] == "application/json"
+        end)
       end
 
       it "enforces unique SOCKS credentials per request for circuit isolation" do
@@ -158,7 +162,7 @@ RSpec.describe SearchEngines::Fourget::Api::TorClient, type: :service do
 
         stub_request(:get, "#{instance1}/api/v1/web")
           .with(query: hash_including(s: 'site:indeed.com viewjob "ruby"'))
-          .to_return(status: 429)
+          .to_return(status: 429, headers: { "Retry-After" => "120" })
 
         stub_request(:get, "#{instance2}/api/v1/web")
           .with(query: hash_including(s: 'site:indeed.com viewjob "ruby"'))
@@ -168,7 +172,24 @@ RSpec.describe SearchEngines::Fourget::Api::TorClient, type: :service do
 
         expect(result[:success]).to be(true)
         expect(redis.exists?("fourget:dead:#{instance1}")).to(satisfy { |v| v == true || v.to_i > 0 })
+        expect(redis.ttl("fourget:dead:#{instance1}")).to be_between(110, 120)
         expect(Rails.logger).to have_received(:error).with(%r{Rate limit / Captcha Pass required \(429\) hit on #{instance1}})
+      end
+    end
+
+    context "when an instance denies access (HTTP 403)" do
+      it "temporarily quarantines the refused instance and tries the next one" do
+        client = described_class.new(query)
+        allow(client).to receive(:next_available_instance).and_return(instance1, instance2)
+        stub_request(:get, "#{instance1}/api/v1/web")
+          .with(query: hash_including(s: 'site:indeed.com viewjob "ruby"'))
+          .to_return(status: 403, body: "Forbidden")
+        stub_request(:get, "#{instance2}/api/v1/web")
+          .with(query: hash_including(s: 'site:indeed.com viewjob "ruby"'))
+          .to_return(status: 200, body: { status: "ok", web: [] }.to_json)
+
+        expect(client.execute[:success]).to be(true)
+        expect(redis.exists?("fourget:dead:#{instance1}")).to be_truthy
       end
     end
 

@@ -89,6 +89,10 @@ RSpec.describe SearchEngines::Searxng::Api::TorClient, type: :service do
         }
 
         expect(described_class.new(query).execute).to eq(expected_result)
+        expect(WebMock).to(have_requested(:get, %r{searxng_\d:8080/search}).with do |request|
+          request.headers["User-Agent"] == RequestIdentity.user_agent &&
+            request.headers["Accept"] == "application/json"
+        end)
       end
 
       it "enforces unique SOCKS credentials per request for circuit isolation" do
@@ -153,7 +157,10 @@ RSpec.describe SearchEngines::Searxng::Api::TorClient, type: :service do
         client = described_class.new(query)
         allow(client).to receive(:next_available_instance).and_return(instance1, instance2)
 
-        stub_request(:get, "#{instance1}/search").with(query: hash_including(q: query)).to_return(status: 429)
+        stub_request(:get, "#{instance1}/search").with(query: hash_including(q: query)).to_return(
+          status: 429,
+          headers: { "Retry-After" => "120" }
+        )
         stub_request(:get, "#{instance2}/search")
           .with(query: hash_including(q: query))
           .to_return(status: 200, body: { results: [] }.to_json)
@@ -162,7 +169,24 @@ RSpec.describe SearchEngines::Searxng::Api::TorClient, type: :service do
 
         expect(result[:success]).to be(true)
         expect(redis.exists?("searxng:dead:#{instance1}")).to(satisfy { |v| v == true || v.to_i > 0 })
+        expect(redis.ttl("searxng:dead:#{instance1}")).to be_between(110, 120)
         expect(Rails.logger).to have_received(:error).with(/Rate limit \(429\) hit on #{instance1}/)
+      end
+    end
+
+    context "when an instance denies access (HTTP 403)" do
+      it "temporarily quarantines the refused instance and tries the next one" do
+        client = described_class.new(query)
+        allow(client).to receive(:next_available_instance).and_return(instance1, instance2)
+        stub_request(:get, "#{instance1}/search")
+          .with(query: hash_including(q: query))
+          .to_return(status: 403, body: "Forbidden")
+        stub_request(:get, "#{instance2}/search")
+          .with(query: hash_including(q: query))
+          .to_return(status: 200, body: { results: [] }.to_json)
+
+        expect(client.execute[:success]).to be(true)
+        expect(redis.exists?("searxng:dead:#{instance1}")).to be_truthy
       end
     end
 

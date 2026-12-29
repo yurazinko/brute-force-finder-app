@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SERVICE="${1:-}"
+shift || true
+
+case "$SERVICE" in
+  degoog|fourget|searxng|yacy) ;;
+  *)
+    echo "Usage: script/container_updaters/{degoog|fourget|searxng|yacy} [--dry-run]" >&2
+    exit 64
+    ;;
+esac
+
+DRY_RUN=0
+for argument in "$@"; do
+  case "$argument" in
+    --dry-run) DRY_RUN=1 ;;
+    *) echo "Unknown argument: $argument" >&2; exit 64 ;;
+  esac
+done
+
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PROJECT_NAME="${COMPOSE_PROJECT_NAME:-brute-force-finder-app}"
+LOCK_TIMEOUT="${CONTAINER_UPDATER_LOCK_TIMEOUT:-7200}"
+LOCK_DIR="$PROJECT_ROOT/tmp/container-updaters"
+mkdir -p "$LOCK_DIR"
+
+# Preserve the old system-queue behavior: container updates run one at a time.
+exec 9>"$LOCK_DIR/global.lock"
+if ! flock -w "$LOCK_TIMEOUT" 9; then
+  echo "Timed out waiting for the global container-updater lock" >&2
+  exit 75
+fi
+
+if [[ "$DRY_RUN" == "1" ]]; then
+  docker compose \
+    --project-name "$PROJECT_NAME" \
+    --file "$PROJECT_ROOT/docker-compose.yml" \
+    --project-directory "$PROJECT_ROOT" \
+    run --rm --no-deps -T \
+    --env "HOST_PROJECT_PATH=$PROJECT_ROOT" \
+    --env "COMPOSE_PROJECT_NAME=$PROJECT_NAME" \
+    --entrypoint ruby app /app/script/container_updaters/update.rb "$SERVICE" --dry-run
+else
+  docker compose \
+    --project-name "$PROJECT_NAME" \
+    --file "$PROJECT_ROOT/docker-compose.yml" \
+    --project-directory "$PROJECT_ROOT" \
+    run --rm --no-deps -T \
+    --env "HOST_PROJECT_PATH=$PROJECT_ROOT" \
+    --env "COMPOSE_PROJECT_NAME=$PROJECT_NAME" \
+    --entrypoint ruby app /app/script/container_updaters/update.rb "$SERVICE"
+fi

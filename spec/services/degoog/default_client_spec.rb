@@ -124,6 +124,11 @@ RSpec.describe SearchEngines::Degoog::Api::DefaultClient, type: :service do
         }
 
         expect(described_class.new(query).execute).to eq(expected_result)
+        expect(WebMock).to(have_requested(:post, %r{degoog_\d:4444/api/search}).with do |request|
+          request.headers["User-Agent"] == RequestIdentity.user_agent &&
+            request.headers["Accept"] == "application/json" &&
+            !request.headers.key?("X-Forwarded-For")
+        end)
       end
 
       it "caches active engines to avoid repeated GET calls" do
@@ -230,14 +235,35 @@ RSpec.describe SearchEngines::Degoog::Api::DefaultClient, type: :service do
         client = described_class.new(query)
         allow(client).to receive(:next_available_instance).and_return(instance1, instance2)
 
-        stub_request(:post, "#{instance1}/api/search").to_return(status: 429)
+        stub_request(:post, "#{instance1}/api/search").to_return(
+          status: 429,
+          headers: { "Retry-After" => "120" }
+        )
         stub_request(:post, "#{instance2}/api/search").to_return(status: 200, body: { "results" => [] }.to_json)
 
         result = client.execute
 
         expect(result[:success]).to be(true)
         expect(redis.exists?("degoog:dead:#{instance1}")).to(satisfy { |v| v == true || v.to_i > 0 })
+        expect(redis.ttl("degoog:dead:#{instance1}")).to be_between(110, 120)
         expect(Rails.logger).to have_received(:error).with(/Rate limit hit on #{instance1}/)
+      end
+    end
+
+    context "when an instance denies access (HTTP 403)" do
+      before do
+        stub_request(:get, %r{degoog_\d:4444/api/extensions\?type=engine})
+          .to_return(status: 200, body: { "engines" => [] }.to_json)
+      end
+
+      it "temporarily quarantines the refused instance and tries the next one" do
+        client = described_class.new(query)
+        allow(client).to receive(:next_available_instance).and_return(instance1, instance2)
+        stub_request(:post, "#{instance1}/api/search").to_return(status: 403, body: "Forbidden")
+        stub_request(:post, "#{instance2}/api/search").to_return(status: 200, body: { "results" => [] }.to_json)
+
+        expect(client.execute[:success]).to be(true)
+        expect(redis.exists?("degoog:dead:#{instance1}")).to be_truthy
       end
     end
 

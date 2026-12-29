@@ -4,10 +4,12 @@ require "uri"
 require "timeout"
 
 module Results
-  class StreamingPageFetcher
+  class StreamingPageFetcher # rubocop:disable Metrics/ClassLength
     MAX_BYTES = Results::PageFetcher::MAX_BODY_SIZE
-    REQUEST_IO_TIMEOUT = 5
-    TOTAL_DEADLINE_SECONDS = 15
+    # Tor circuits can be slow even when the destination is healthy. Keep requests
+    # bounded, but avoid treating normal Tor latency as an immediate access failure.
+    REQUEST_IO_TIMEOUT = 12
+    TOTAL_DEADLINE_SECONDS = 45
     MAX_REDIRECTS = 3
 
     class FetchDeadlineExceeded < StandardError; end
@@ -155,8 +157,16 @@ module Results
     end
 
     def log_response_status(label, response, reason = nil)
-      host = Addressable::URI.parse(@url).host
-      details = ["host=#{host}", "status=#{response&.code}", ("reason=#{reason}" if reason)].compact.join(" ")
+      host = fetch_host
+      details = [
+        "host=#{host}",
+        "proxy=#{@request_profile.tor_proxy_host}",
+        "status=#{response&.code}",
+        "server=#{response_header(response, 'server')}",
+        "cf_ray=#{response_header(response, 'cf-ray')}",
+        "retry_after=#{response_header(response, 'retry-after')}",
+        ("reason=#{reason}" if reason)
+      ].compact.join(" ")
       Rails.logger.info("[StreamingPageFetcher] #{label}: #{details}")
     end
 
@@ -176,7 +186,17 @@ module Results
     end
 
     def log_fetch_failure(error)
-      Rails.logger.warn("[StreamingPageFetcher] Failed to fetch #{@url}: #{error.class}: #{error.message}")
+      host = fetch_host
+      Rails.logger.warn(
+        "[StreamingPageFetcher] Failed to fetch host=#{host} proxy=#{@request_profile.tor_proxy_host}: " \
+        "#{error.class}: #{error.message}"
+      )
+    end
+
+    def fetch_host
+      Addressable::URI.parse(@url).host || "unknown"
+    rescue Addressable::URI::InvalidURIError, URI::InvalidURIError
+      "invalid"
     end
 
     def monotonic_now

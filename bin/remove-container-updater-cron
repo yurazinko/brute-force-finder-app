@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+CRONTAB_BIN="${CRONTAB_BIN:-crontab}"
+BEGIN_MARKER="# BEGIN brute-force-finder container updaters"
+END_MARKER="# END brute-force-finder container updaters"
+
+if ! command -v "$CRONTAB_BIN" >/dev/null 2>&1; then
+  echo "crontab command not found" >&2
+  exit 1
+fi
+
+TEMP_FILE="$(mktemp)"
+trap 'rm -f "$TEMP_FILE"' EXIT
+if "$CRONTAB_BIN" -l > "$TEMP_FILE" 2>/dev/null; then
+  :
+else
+  : > "$TEMP_FILE"
+fi
+
+FILTERED_FILE="$(mktemp)"
+trap 'rm -f "$TEMP_FILE" "$FILTERED_FILE"' EXIT
+awk -v begin="$BEGIN_MARKER" -v end="$END_MARKER" '
+  $0 == begin { managed = 1; next }
+  $0 == end { managed = 0; next }
+  !managed { print }
+' "$TEMP_FILE" > "$FILTERED_FILE"
+"$CRONTAB_BIN" "$FILTERED_FILE"
+echo "Removed brute-force-finder container-updater cron entries."

@@ -34,24 +34,22 @@ module SearchEngines
           case response.code
           when 200 then parse_response(response.body, instance)
           when 401 then { success: false, error: "Unauthorized: Invalid or missing API key" }
-          when 429 then handle_rate_limit(instance)
+          when 403, 500..599 then handle_unavailable_response(instance, response)
+          when 429 then handle_rate_limit(instance, response)
           else { success: false, error: "HTTP #{response.code}" }
           end
         end
 
-        def handle_rate_limit(instance)
-          Rails.logger.error("[#{logger_tag}] Rate limit hit on #{instance}. Triaging.")
-          triaged_as_dead(instance)
+        def handle_rate_limit(instance, response)
+          cooldown = triage_response(instance, response)
+          Rails.logger.error(
+            "[#{logger_tag}] Rate limit hit on #{instance}. Cooling down for #{cooldown}s."
+          )
           { success: false, error: "Rate limit hit" }
         end
 
         def query_options(instance)
-          headers = {
-            "User-Agent" => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36",
-            "Accept" => "application/json",
-            "Content-Type" => "application/json",
-            "X-Forwarded-For" => "127.0.0.1"
-          }
+          headers = request_headers(content_type: "application/json")
 
           api_key = ENV.fetch("DEGOOG_API_KEY", nil)
           headers["Authorization"] = "Bearer #{api_key}" if api_key.present?
@@ -72,7 +70,11 @@ module SearchEngines
           cache_key = "degoog:engines:#{instance}"
 
           Rails.cache.fetch(cache_key, expires_in: ENGINES_CACHE_TTL) do
-            res = self.class.get("#{instance}/api/extensions?type=engine")
+            res = self.class.get(
+              "#{instance}/api/extensions?type=engine",
+              headers: request_headers,
+              timeout: TIMEOUT
+            )
             break FALLBACK_ENGINES unless res.success?
 
             parsed_response = res.parsed_response.with_indifferent_access

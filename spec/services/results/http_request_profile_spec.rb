@@ -11,6 +11,13 @@ RSpec.describe Results::HttpRequestProfile, type: :service do
     expect(%w[tor_1 tor_2]).to include(profile.tor_proxy_host)
   end
 
+  it "uses the shared transparent crawler identity by default" do
+    profile = described_class.new(proxy_hosts: "tor_1")
+
+    expect(profile.headers["User-Agent"]).to eq(RequestIdentity.user_agent)
+    expect(profile.headers["User-Agent"]).not_to include("Mozilla/")
+  end
+
   it "honours an operator-configured user agent" do
     allow(ENV).to receive(:[]).and_call_original
     allow(ENV).to receive(:[]).with("RESULTS_FETCHER_USER_AGENT").and_return("BruteForceFinderTest/2.0")

@@ -25,25 +25,24 @@ module SearchEngines
         def handle_response(response, instance)
           case response.code
           when 200 then parse_response(response.body, instance)
-          when 429 then handle_rate_limit(instance)
+          when 403, 500..599 then handle_unavailable_response(instance, response)
+          when 429 then handle_rate_limit(instance, response)
           else { success: false, error: "HTTP #{response.code}" }
           end
         end
 
-        def handle_rate_limit(instance)
-          Rails.logger.error("[#{logger_tag}] Rate limit / Captcha Pass required (429) hit on #{instance}. Triaging.")
-          triaged_as_dead(instance)
+        def handle_rate_limit(instance, response)
+          cooldown = triage_response(instance, response)
+          Rails.logger.error(
+            "[#{logger_tag}] Rate limit / Captcha Pass required (429) hit on #{instance}. " \
+            "Cooling down for #{cooldown}s."
+          )
           { success: false, error: "Rate limit / Pass required" }
         end
 
         def query_options
           {
-            headers: {
-              "User-Agent" => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " \
-                              "AppleWebKit/537.36 (KHTML, like Gecko) " \
-                              "Chrome/120.0.0.0 Safari/537.36",
-              "Accept" => "application/json"
-            },
+            headers: request_headers,
             query: base_params
           }
         end
