@@ -48,18 +48,31 @@ module Results
       {
         search_id: @search_id,
         url: fetch_url,
-        url_hash: Utils::UrlNormalizer.hash(result[:url], target_configs: @target_configs),
+        url_hash: normalized_hash(result),
         title: result[:title],
         content: result[:content],
         engine: result[:engine],
-        relevance_score: rank_result.relevance_score,
-        matched_keywords: rank_result.matched_keywords,
-        verification_status: rank_result.verification_status,
-        target_domain: @target&.domain,
-        target_pattern: matched_pattern&.path_pattern,
+        **rank_attributes(rank_result),
+        **target_attributes(matched_pattern),
         created_at: @now,
         updated_at: @now
       }
+    end
+
+    def normalized_hash(result)
+      Utils::UrlNormalizer.hash(result[:url], target_configs: @target_configs)
+    end
+
+    def rank_attributes(rank_result)
+      {
+        relevance_score: rank_result.relevance_score,
+        matched_keywords: rank_result.matched_keywords,
+        verification_status: rank_result.verification_status
+      }
+    end
+
+    def target_attributes(matched_pattern)
+      { target_domain: @target&.domain, target_pattern: matched_pattern&.path_pattern }
     end
   end
 end

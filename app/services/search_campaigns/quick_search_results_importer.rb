@@ -80,9 +80,7 @@ module SearchCampaigns
       }
     end
 
-    # Keep the original display casing when a matched term appears in the
-    # result title or URL. Never inspect the search-engine preview (`content`)
-    # here: it is untrusted metadata and must not affect matching or display.
+    # Use trusted title/URL text for display casing, never search previews.
     def display_matched_keywords(keywords, attributes)
       title_and_url = [attributes["title"], attributes["url"]].compact.join(" ")
 

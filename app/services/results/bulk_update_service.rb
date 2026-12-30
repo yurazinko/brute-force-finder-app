@@ -19,8 +19,6 @@ module Results
       return 0 unless valid_target_status? && valid_scope_mode?
       return 0 if scope_mode == "visible" && visible_ids.empty?
 
-      # This is the same unpaginated scope that powers the Search tab. It applies
-      # the active tab, acknowledgement, keyword/timeframe and relevance filters.
       eligible_scope = Results::Query.call(search.results, filter_options, search: search).except(:order)
       target_scope = scope_mode == "all_matching" ? eligible_scope : eligible_scope.where(id: visible_ids)
 

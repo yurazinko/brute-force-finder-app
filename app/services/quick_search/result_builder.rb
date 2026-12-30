@@ -59,9 +59,14 @@ module QuickSearch
     end
 
     def instantiate_result(item, fetch_url, url_hash, rank)
-      now = Time.current
+      Result.new(result_attributes(item, fetch_url, url_hash, rank)).tap do |record|
+        record.search = search
+      end
+    end
 
-      Result.new(
+    def result_attributes(item, fetch_url, url_hash, rank)
+      now = Time.current
+      {
         url: fetch_url,
         url_hash: url_hash,
         title: item[:title],
@@ -69,12 +74,18 @@ module QuickSearch
         engine: item[:engine],
         status: "unread",
         acknowledged: false,
-        relevance_score: rank.relevance_score,
-        matched_keywords: rank.matched_keywords,
-        verification_status: rank.verification_status,
+        **rank_attributes(rank),
         created_at: now,
         updated_at: now
-      ).tap { |record| record.search = search }
+      }
+    end
+
+    def rank_attributes(rank)
+      {
+        relevance_score: rank.relevance_score,
+        matched_keywords: rank.matched_keywords,
+        verification_status: rank.verification_status
+      }
     end
   end
 end

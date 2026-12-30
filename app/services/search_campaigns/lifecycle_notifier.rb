@@ -69,9 +69,7 @@ module SearchCampaigns
 
     private
 
-    # Prompt processing and result persistence run inside the RLS Sidekiq
-    # transaction. Broadcasting before that transaction commits can race the
-    # browser render or other workers. Re-enter the owning tenant after commit.
+    # Broadcast only after commit, re-entering the owning RLS tenant.
     def broadcast_persisted_results(result_ids)
       records = Result.where(search_id: @search.id, id: result_ids).index_by(&:id)
       persisted_results = result_ids.filter_map { |id| records[id] }
@@ -107,8 +105,7 @@ module SearchCampaigns
     end
 
     def broadcast_status_content
-      # Update only lifecycle chrome. Replacing the whole status panel also
-      # replaces live_tracker_message and erases the latest per-source message.
+      # Keep the live per-source message intact.
       Turbo::StreamsChannel.broadcast_replace_to(
         @search, :results,
         target: "#{ActionView::RecordIdentifier.dom_id(@search)}_badge",

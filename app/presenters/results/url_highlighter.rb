@@ -49,7 +49,7 @@ module Results
 
     def format_url_with_target(url, host, path, query, highlight_data)
       domain = Results::UrlMatcher.clean_domain(highlight_data[:domain])
-      domain_matches = host_matches_target?(host, domain)
+      domain_matches = Results::UrlMatcher.host_matches_domain?(host, domain)
       pattern = domain_matches ? highlight_data[:pattern] : nil
 
       format_url_parts(
@@ -114,11 +114,7 @@ module Results
     end
 
     def find_active_matched_pattern(target, path)
-      active_patterns = target.target_patterns.select(&:is_active)
-
-      active_patterns.sort_by { |pattern| -pattern.path_pattern.length }.find do |pattern|
-        Results::UrlMatcher.match_pattern?(path, pattern.path_pattern)
-      end
+      Results::UrlMatcher.matched_pattern_for_path(path, target.target_patterns)
     end
 
     def format_url_parts_without_target(full_url, host, path, query)
@@ -172,11 +168,6 @@ module Results
                   content_tag(:span, escape_text(matched), class: "text-indigo-400 font-semibold"),
                   escape_text(after)
                 ])
-    end
-
-    def host_matches_target?(host, target_domain)
-      normalized_host = host.downcase.delete_prefix("www.")
-      normalized_host == target_domain || normalized_host.end_with?(".#{target_domain}")
     end
   end
 end

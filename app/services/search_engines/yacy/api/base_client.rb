@@ -31,26 +31,31 @@ module SearchEngines
         end
 
         def build_formatted_query
-          formatted_query = @query.to_s.dup
+          formatted_query = normalize_query_syntax(@query.to_s.dup)
+          append_time_filter(formatted_query).squish
+        end
 
-          formatted_query.gsub!("&quot;", '"')
+        def normalize_query_syntax(query)
+          query.gsub!("&quot;", '"')
+          normalize_site_filter(query)
+          query.gsub!(/\b(OR|AND|NOT)\b/i, " ")
+          query.tr!("()", " ")
+          query
+        end
 
-          formatted_query.gsub!(/\bsite:(\S+)/i) do
+        def normalize_site_filter(query)
+          query.gsub!(/\bsite:(\S+)/i) do
             raw_site = ::Regexp.last_match(1).sub(%r{^https?://}, "")
             clean_host = raw_site.split("/").first
             @extracted_site = clean_host.downcase
             "site:#{clean_host}"
           end
+        end
 
-          formatted_query.gsub!(/\b(OR|AND|NOT)\b/i, " ")
-          formatted_query.tr!("()", " ")
+        def append_time_filter(query)
+          return query if time_frame_start_date.blank?
 
-          if time_frame_start_date.present?
-            formatted_date = time_frame_start_date.strftime("%Y/%m/%d")
-            formatted_query = "#{formatted_query} from:#{formatted_date}"
-          end
-
-          formatted_query.squish
+          "#{query} from:#{time_frame_start_date.strftime('%Y/%m/%d')}"
         end
 
         def time_frame_start_date

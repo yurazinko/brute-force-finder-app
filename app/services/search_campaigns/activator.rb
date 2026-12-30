@@ -15,18 +15,7 @@ module SearchCampaigns
     end
 
     def call
-      prompts_to_schedule = []
-
-      ApplicationRecord.transaction do
-        cleanup_obsolete_prompts
-        create_prompts
-
-        if @schedule_now
-          @search.update!(status: "processing")
-          prompts_to_schedule = collect_prompts_to_schedule
-        end
-      end
-
+      prompts_to_schedule = prepare_prompts
       schedule_prompt_jobs(prompts_to_schedule) if prompts_to_schedule.any?
       true
     rescue StandardError => e
@@ -35,6 +24,21 @@ module SearchCampaigns
     end
 
     private
+
+    def prepare_prompts
+      ApplicationRecord.transaction do
+        cleanup_obsolete_prompts
+        create_prompts
+        prepare_scheduled_prompts
+      end
+    end
+
+    def prepare_scheduled_prompts
+      return [] unless @schedule_now
+
+      @search.update!(status: "processing")
+      collect_prompts_to_schedule
+    end
 
     def create_prompts = Prompt.upsert_all(prompt_records, unique_by: unique_index_name, update_only: %i[status])
 

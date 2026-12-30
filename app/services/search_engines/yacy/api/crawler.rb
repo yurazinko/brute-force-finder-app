@@ -55,20 +55,34 @@ module SearchEngines
           end
         end
 
-        # YaCy expects these exact form-field names, including their capitalization.
-        def base_crawler_params # rubocop:disable Metrics/AbcSize,Metrics/CyclomaticComplexity,Metrics/MethodLength,Metrics/PerceivedComplexity
+        # YaCy requires the exact field names and capitalization.
+        def base_crawler_params
+          crawler_identity_params.merge(crawler_limit_params, crawler_indexing_params)
+        end
+
+        def crawler_identity_params
           {
             "crawlingstart" => "Neuen Crawl starten",
             "crawlingMode" => @options[:mode] || "url",
             "crawlingURL" => @query,
             "crawlingDepth" => (@options[:depth] || 3).to_s,
             "mustmatch" => resolve_mustmatch,
-            "mustnotmatch" => @options[:mustnotmatch] || "",
+            "mustnotmatch" => @options[:mustnotmatch] || ""
+          }
+        end
+
+        def crawler_limit_params
+          {
             "crawlingQ" => @options[:crawl_query_urls] ? "on" : "off",
             "crawlingDomMaxPages" => (@options[:max_pages] || 100).to_s,
             "recrawl" => @options[:recrawl] || "nodoubles",
             "reloadIfOlderNumber" => (@options[:reload_older_num] || 1).to_s,
-            "reloadIfOlderUnit" => @options[:reload_older_unit] || "day",
+            "reloadIfOlderUnit" => @options[:reload_older_unit] || "day"
+          }
+        end
+
+        def crawler_indexing_params
+          {
             "indexText" => @options[:index_text] == false ? "off" : "on",
             "indexMedia" => @options[:index_media] ? "on" : "off",
             "xsstopw" => @options[:use_stopwords] == false ? "off" : "on",
