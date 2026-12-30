@@ -16,8 +16,7 @@ module RequestIdentity
   def self.user_agent
     ENV["BRUTE_FORCE_FINDER_USER_AGENT"].presence ||
       ENV["RESULTS_FETCHER_USER_AGENT"].presence ||
-      # DEFAULT_USER_AGENT
-      USER_AGENTS.sample
+      DEFAULT_USER_AGENT
   end
 
   def self.headers(accept: "*/*", content_type: nil, accept_language: nil)

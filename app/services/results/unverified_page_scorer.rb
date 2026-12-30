@@ -25,9 +25,7 @@ module Results
       rank = rank_result
       excluded_match = @excluded_terms.any? { |term| KeywordMatcher.include?(@text, term) }
 
-      # A complete extraction failure provides no page-level evidence. Keep it
-      # distinct from a network error, but do not carry provisional title/URL
-      # relevance into the final score.
+      # No extracted text means no page-level evidence.
       return empty_extraction_attributes if @text.blank?
 
       if excluded_match || rank.verification_status == "mismatch"

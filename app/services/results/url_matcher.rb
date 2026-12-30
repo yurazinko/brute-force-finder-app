@@ -86,8 +86,7 @@ module Results
       uri = Addressable::URI.parse(@url.to_s)
       return false if uri.nil? || uri.host.blank?
 
-      result_host = uri.host.downcase.delete_prefix(@www_prefix)
-      host_matches?(result_host, target_domain)
+      self.class.host_matches_domain?(uri.host, target_domain, @www_prefix)
     rescue Addressable::URI::InvalidURIError, URI::InvalidURIError
       false
     end
@@ -120,13 +119,23 @@ module Results
       domain.to_s.sub(%r{\Ahttps?://}, "").downcase.delete_prefix(www_prefix).delete_suffix("/")
     end
 
-    private
+    def self.host_matches_domain?(host, target_domain, www_prefix = Utils::UrlNormalizer::WWW_PREFIX)
+      normalized_host = host.to_s.downcase.delete_prefix(www_prefix)
+      normalized_domain = clean_domain(target_domain, www_prefix)
+      return false if normalized_host.blank? || normalized_domain.blank?
 
-    def host_matches?(result_host, target_host)
-      return false if result_host.blank?
-
-      result_host == target_host || result_host.end_with?(".#{target_host}")
+      normalized_host == normalized_domain || normalized_host.end_with?(".#{normalized_domain}")
     end
+
+    def self.active_sorted_patterns(patterns)
+      patterns.select(&:is_active).sort_by { |pattern| -pattern.path_pattern.length }
+    end
+
+    def self.matched_pattern_for_path(path, patterns)
+      active_sorted_patterns(patterns).find { |pattern| match_pattern?(path, pattern.path_pattern) }
+    end
+
+    private
 
     def path_matches?(result_path)
       return true if active_sorted_patterns.empty?
@@ -145,7 +154,7 @@ module Results
     def active_sorted_patterns
       return [] if @target.blank?
 
-      @active_sorted_patterns ||= @target.target_patterns.select(&:is_active).sort_by { |p| -p.path_pattern.length }
+      @active_sorted_patterns ||= self.class.active_sorted_patterns(@target.target_patterns)
     end
   end
 end

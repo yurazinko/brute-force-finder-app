@@ -53,9 +53,7 @@ module Results
     def preview_candidate?
       return false unless preview_hint?
 
-      # Do not copy preview matches into matched_keywords or relevance_score.
-      # A preview-only candidate starts neutral and remains pending until the
-      # fetched page's extracted main content is ranked by VerificationJob.
+      # Preview matches are hints only; verification ranks the fetched page.
       @candidate_source = :preview
       @rank_result = preview_candidate_rank
       true
@@ -75,9 +73,7 @@ module Results
       @search.respond_to?(:strict_mode?) ? { strict_mode: @search.strict_mode? } : {}
     end
 
-    # The title and URL are trusted candidate metadata. They may contribute
-    # provisional signals, but the result is still marked pending until the
-    # fetched page's extracted main content is checked.
+    # Title and URL are provisional signals; fetched page content decides verification.
     def title_and_url_text
       [@result[:title], url_path].compact.join(" ")
     end

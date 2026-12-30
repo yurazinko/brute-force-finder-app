@@ -15,9 +15,7 @@ module SearchCampaigns
       return { raw_count: 0, new_count: 0 } if @scraped_data.blank?
 
       metrics, total = process_and_persist_batch
-      # Register the append broadcast first. The verification jobs are queued
-      # only after the append has been published, so a fast verifier cannot
-      # broadcast a card replacement before the card exists in the DOM.
+      # Publish new cards before verification can broadcast replacements.
       SearchCampaigns::LifecycleNotifier.broadcast_new_results(@search, metrics[:new_results])
       Results::VerificationJob.enqueue_after_commit(metrics[:verification_result_ids], @search.user_id)
       build_response(metrics, total)
@@ -31,9 +29,7 @@ module SearchCampaigns
       result_records = Results::DataTransformer.process(@search, @scraped_data, @prompt)
       metrics = Results::BatchPersister.call(@search, @prompt, result_records)
       @search.results.reset
-      # Preserve Counters#total semantics: the total includes all statuses and
-      # relevance bands after time-frame/keyword filtering. Query#filtered_scope
-      # intentionally applies only those two filters (not tab/relevance filters).
+      # Match the total-count scope used by the Search tab counters.
       total = Results::Query.new(@search.results, filter_options, search: @search)
                             .filtered_scope.unscope(:order).count
       SearchCampaigns::CountersRefreshScheduler.schedule(@search)

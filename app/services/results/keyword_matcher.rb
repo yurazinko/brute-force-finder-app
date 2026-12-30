@@ -1,9 +1,7 @@
 # frozen_string_literal: true
 
 module Results
-  # The single matching implementation used by ranking and preview detection.
-  # It preserves identifier punctuation (`C#`, `id_rsa`, `CI/CD`) while
-  # enforcing word boundaries for ordinary words (`java` != `javascript`).
+  # Shared keyword matching for ranking and preview detection.
   class KeywordMatcher
     WORD_CHARACTER = /\A[\p{Alnum}_]\z/u
 
@@ -22,9 +20,7 @@ module Results
       matches_normalized?(normalized_text, normalized_keyword)
     end
 
-    # Prefer multi-word alternatives over component words. A page may contain
-    # both "ruby" and "ruby on rails"; returning the first alternative would
-    # hide the phrase whenever the shorter term appears earlier in the query.
+    # Prefer a complete phrase over its component words.
     def self.first_match(text, keywords)
       normalized_text = normalize(text)
       return if normalized_text.empty?

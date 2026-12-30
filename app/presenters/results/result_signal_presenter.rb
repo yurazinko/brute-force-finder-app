@@ -1,10 +1,7 @@
 # frozen_string_literal: true
 
 module Results
-  # Builds display-only keyword signals for result cards.
-  #
-  # Search-engine previews are untrusted metadata: they can explain why a result
-  # was discovered, but must never affect its score or verification verdict.
+  # Builds display-only signals from untrusted search-engine previews.
   class ResultSignalPresenter
     Presentation = Struct.new(:label, :keywords, :source, keyword_init: true)
 

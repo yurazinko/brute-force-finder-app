@@ -89,21 +89,30 @@ module SearchEngines
     end
 
     def finalize_response(seen_urls, combined_data, failed_engines, last_error, streaming:)
-      if streaming
-        {
-          success: seen_urls.any?,
-          failed_engines: failed_engines,
-          error: seen_urls.any? ? nil : (last_error || "No results from any engine")
-        }
-      else
-        has_data = combined_data.any?
-        {
-          success: has_data,
-          data: combined_data,
-          failed_engines: failed_engines,
-          error: has_data ? nil : (last_error || "No results from any engine")
-        }
-      end
+      return streaming_response(seen_urls, failed_engines, last_error) if streaming
+
+      collected_response(combined_data, failed_engines, last_error)
+    end
+
+    def streaming_response(seen_urls, failed_engines, last_error)
+      {
+        success: seen_urls.any?,
+        failed_engines: failed_engines,
+        error: response_error(seen_urls.any?, last_error)
+      }
+    end
+
+    def collected_response(data, failed_engines, last_error)
+      {
+        success: data.any?,
+        data: data,
+        failed_engines: failed_engines,
+        error: response_error(data.any?, last_error)
+      }
+    end
+
+    def response_error(has_data, last_error)
+      has_data ? nil : (last_error || "No results from any engine")
     end
   end
 end

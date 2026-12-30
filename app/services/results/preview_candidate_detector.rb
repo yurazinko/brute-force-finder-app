@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
 module Results
-  # Search-engine preview text is noisy and may only be used as a cheap hint
-  # that a page is worth fetching. It never contributes to a verdict or score.
+  # Preview text is a candidate hint, never verification evidence.
   class PreviewCandidateDetector
     MAX_PREVIEW_CHARACTERS = 20_000
 

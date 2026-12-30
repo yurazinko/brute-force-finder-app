@@ -67,23 +67,28 @@ module SearchEngines
         end
 
         def fetch_active_engine_ids(instance)
-          cache_key = "degoog:engines:#{instance}"
+          Rails.cache.fetch("degoog:engines:#{instance}", expires_in: ENGINES_CACHE_TTL) do
+            response = fetch_engine_response(instance)
+            break FALLBACK_ENGINES unless response.success?
 
-          Rails.cache.fetch(cache_key, expires_in: ENGINES_CACHE_TTL) do
-            res = self.class.get(
-              "#{instance}/api/extensions?type=engine",
-              headers: request_headers,
-              timeout: TIMEOUT
-            )
-            break FALLBACK_ENGINES unless res.success?
-
-            parsed_response = res.parsed_response.with_indifferent_access
-            installed_ids = parsed_response[:engines]&.map { |extension| extension.with_indifferent_access[:id] }
-            installed_ids.presence || FALLBACK_ENGINES
+            installed_engine_ids(response).presence || FALLBACK_ENGINES
           end
         rescue StandardError => e
           Rails.logger.warn("[#{logger_tag}] Failed to fetch engines from #{instance}: #{e.message}")
           FALLBACK_ENGINES
+        end
+
+        def fetch_engine_response(instance)
+          self.class.get(
+            "#{instance}/api/extensions?type=engine",
+            headers: request_headers,
+            timeout: TIMEOUT
+          )
+        end
+
+        def installed_engine_ids(response)
+          data = response.parsed_response.with_indifferent_access
+          data[:engines]&.map { |extension| extension.with_indifferent_access[:id] }
         end
 
         def build_formatted_query

@@ -4,9 +4,7 @@ module Results
   class DomainThrottle
     DEFAULT_TTL = 3.seconds
 
-    # Atomically hands out evenly spaced fetch slots per domain, using Redis server time.
-    # Returns how many milliseconds from now the caller's slot starts (0 = go now).
-    # The key outlives the last reserved slot, so spacing survives long backlogs.
+    # Reserve evenly spaced per-domain slots using Redis server time.
     RESERVE_SCRIPT = <<~LUA
       local t = redis.call('TIME')
       local now = t[1] * 1000 + math.floor(t[2] / 1000)
@@ -32,9 +30,7 @@ module Results
       result == "OK"
     end
 
-    # Reserves the domain's next free slot. Returns the delay in seconds (Float) until it
-    # starts; 0.0 means the caller may fetch immediately. Unlike acquire? the caller never
-    # has to poll: it schedules itself once, at its slot.
+    # Returns the delay until the next reserved slot; callers do not need to poll.
     def self.reserve(domain, interval: DEFAULT_TTL)
       normalized_domain = domain.to_s.downcase.strip
       raise ArgumentError, "Domain is required" if normalized_domain.blank?

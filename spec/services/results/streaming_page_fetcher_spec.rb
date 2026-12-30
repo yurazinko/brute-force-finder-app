@@ -274,6 +274,7 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
 
       expect(result).to be_captcha_detected
       expect(result.captcha_reason).to eq(:cf_mitigated_header)
+      expect(a_request(:get, target_url)).to have_been_made.once
     end
 
     it "does not classify Cloudflare analytics assets as a challenge on an ordinary 403" do
@@ -544,6 +545,200 @@ RSpec.describe Results::StreamingPageFetcher, type: :service do
 
         expect(fetch.status).to eq(:unsupported_content_type)
       end
+    end
+
+    context "when a page uses client-side navigation or a temporary loader" do
+      let(:sleeper) do
+        Class.new do
+          def sleep(_duration); end
+        end.new
+      end
+      let(:final_page) do
+        "<html><body><main><article><h1>Senior Rails engineer</h1>" \
+          "<p>Build and maintain reliable backend services for product teams.</p>" \
+          "<p>Own production monitoring, deployments and incident response.</p>" \
+          "</article></main></body></html>"
+      end
+      let(:loading_page) do
+        '<html><body><div class="page-loader" aria-busy="true">Loading...</div></body></html>'
+      end
+
+      it "follows a chain longer than the previous three-redirect limit" do
+        current_url = target_url
+        5.times do |index|
+          next_url = "https://example.com/redirect-hop/#{index + 1}"
+          stub_request(:get, current_url).to_return(status: 302, headers: { "Location" => next_url })
+          current_url = next_url
+        end
+        stub_request(:get, current_url).to_return(status: 200, body: final_page)
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result.text).to include("senior rails engineer")
+        expect(a_request(:get, current_url)).to have_been_made.once
+      end
+
+      it "stops a redirect loop before requesting an already visited URL again" do
+        loop_url = "https://example.com/redirect-loop"
+        stub_request(:get, target_url).to_return(status: 302, headers: { "Location" => loop_url })
+        stub_request(:get, loop_url).to_return(status: 302, headers: { "Location" => target_url })
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result.status).to eq(:error)
+        expect(a_request(:get, target_url)).to have_been_made.once
+        expect(a_request(:get, loop_url)).to have_been_made.once
+      end
+
+      it "retries transient connection and DNS failures before returning a fetch error" do
+        stub_request(:get, target_url).to_raise(SocketError.new("Temporary name resolution failure"))
+                                      .then.to_return(status: 200, body: final_page)
+        expect(sleeper).to receive(:sleep).with(0.5)
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result.text).to include("senior rails engineer")
+        expect(a_request(:get, target_url)).to have_been_made.twice
+      end
+
+      it "stops retrying a connection failure after the configured number of attempts" do
+        stub_request(:get, target_url).to_raise(SocketError.new("Name resolution failed"))
+        expect(sleeper).to receive(:sleep).with(0.5).ordered
+        expect(sleeper).to receive(:sleep).with(1.0).ordered
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result.status).to eq(:error)
+        expect(result).not_to be_permanent
+        expect(a_request(:get, target_url)).to have_been_made.times(3)
+      end
+
+      it "retries an empty successful response even when Content-Type is omitted" do
+        stub_request(:get, target_url).to_return(
+          { status: 200, body: "" },
+          { status: 200, body: final_page }
+        )
+        expect(sleeper).to receive(:sleep).with(0.5)
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result.text).to include("senior rails engineer")
+      end
+
+      it "follows a meta refresh after its declared short delay" do
+        redirect_page = '<html><head><meta http-equiv="refresh" content="1.25;url=/jobs/42"></head>' \
+                        "<body>Redirecting...</body></html>"
+        stub_request(:get, target_url).to_return(
+          status: 200,
+          headers: { "Content-Type" => "text/html" },
+          body: redirect_page
+        )
+        stub_request(:get, "https://example.com/jobs/42").to_return(status: 200, body: final_page)
+        expect(sleeper).to receive(:sleep).with(1.25)
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result.text).to include("senior rails engineer")
+        expect(a_request(:get, "https://example.com/jobs/42").with(headers: { "Referer" => target_url }))
+          .to have_been_made.once
+      end
+
+      it "follows the HTTP Refresh header" do
+        stub_request(:get, target_url).to_return(
+          status: 200,
+          headers: { "Refresh" => "0; url=/jobs/header-redirect" },
+          body: "Redirecting..."
+        )
+        stub_request(:get, "https://example.com/jobs/header-redirect").to_return(status: 200, body: final_page)
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result.text).to include("senior rails engineer")
+      end
+
+      it "follows a JavaScript location redirect only from a loading shell" do
+        redirect_page = '<html><body><div class="loader">Redirecting...</div>' \
+                        '<script>window.location.href = "/jobs/javascript-redirect";</script></body></html>'
+        stub_request(:get, target_url).to_return(status: 200, body: redirect_page)
+        stub_request(:get, "https://example.com/jobs/javascript-redirect").to_return(status: 200, body: final_page)
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result.text).to include("senior rails engineer")
+        expect(a_request(:get, "https://example.com/jobs/javascript-redirect")).to have_been_made.once
+      end
+
+      it "retries a loader-only page with no-cache headers until the server returns content" do
+        stub_request(:get, target_url).to_return(
+          { status: 200, headers: { "Content-Type" => "text/html" }, body: loading_page },
+          { status: 200, headers: { "Content-Type" => "text/html" }, body: loading_page },
+          { status: 200, headers: { "Content-Type" => "text/html" }, body: final_page }
+        )
+        expect(sleeper).to receive(:sleep).with(0.5).ordered
+        expect(sleeper).to receive(:sleep).with(1.0).ordered
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result.text).to include("senior rails engineer")
+        expect(a_request(:get, target_url).with(headers: { "Cache-Control" => "no-cache" })).to have_been_made.twice
+      end
+
+      it "returns a retryable fetch error when the loader never resolves" do
+        stub_request(:get, target_url).to_return(
+          status: 200,
+          headers: { "Content-Type" => "text/html" },
+          body: loading_page
+        )
+        expect(sleeper).to receive(:sleep).with(0.5).ordered
+        expect(sleeper).to receive(:sleep).with(1.0).ordered
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result.status).to eq(:error)
+        expect(result.status_code).to eq(200)
+        expect(result).not_to be_permanent
+        expect(a_request(:get, target_url)).to have_been_made.times(3)
+      end
+
+      it "reuses cookies issued by an HTTP redirect on the same host" do
+        redirected_url = "https://example.com/jobs/session"
+        stub_request(:get, target_url).to_return(
+          status: 302,
+          headers: { "Location" => redirected_url, "Set-Cookie" => "session=abc123; Path=/; HttpOnly" }
+        )
+        stub_request(:get, redirected_url).with(headers: { "Cookie" => "session=abc123" })
+                                          .to_return(status: 200, body: final_page)
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result.text).to include("senior rails engineer")
+        expect(a_request(:get, redirected_url).with(headers: { "Cookie" => "session=abc123" })).to have_been_made.once
+      end
+
+      it "rejects a JavaScript redirect to a private destination before requesting it" do
+        redirect_page = '<html><body><div class="loader">Loading...</div>' \
+                        '<script>window.location = "http://127.0.0.1/admin";</script></body></html>'
+        stub_request(:get, target_url).to_return(status: 200, body: redirect_page)
+
+        result = described_class.new(target_url, sleeper: sleeper).fetch
+
+        expect(result).to be_permanent
+        expect(a_request(:get, "http://127.0.0.1/admin")).not_to have_been_made
+      end
+    end
+
+    it "uses HTTParty response streaming with bounded network retries and manual redirects" do
+      stub_request(:get, target_url).to_return(status: 200, body: "C# id_rsa api_key")
+      expect(Results::TorHttpClient).to receive(:get).with(
+        URI.parse(target_url),
+        hash_including(
+          max_retries: described_class::HTTP_MAX_RETRIES,
+          stream_body: true,
+          follow_redirects: false
+        )
+      ).and_call_original
+
+      fetch
     end
 
     context "when connection drops or fails" do

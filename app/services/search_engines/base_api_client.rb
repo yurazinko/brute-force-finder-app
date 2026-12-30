@@ -47,22 +47,27 @@ module SearchEngines
 
     def initialize_pool
       urls = ENV.fetch(pool_env_var, pool_default_urls).split(",").map(&:strip).compact_blank
-      return if urls.empty?
+      return if urls.empty? || redis_key_exists?("#{pool_redis_key}:synced")
 
-      sync_key = "#{pool_redis_key}:synced"
-      return if redis_key_exists?(sync_key)
+      synchronize_pool(urls)
+    end
 
+    def synchronize_pool(urls)
       lock_key = "#{pool_redis_key}:lock"
       return unless @redis.set(lock_key, "1", nx: true, ex: 10)
 
       begin
-        @redis.multi do |multi|
-          multi.del(pool_redis_key)
-          multi.rpush(pool_redis_key, urls.shuffle)
-          multi.setex(sync_key, POOL_SYNC_TTL, "1")
-        end
+        replace_pool(urls)
       ensure
         @redis.del(lock_key)
+      end
+    end
+
+    def replace_pool(urls)
+      @redis.multi do |multi|
+        multi.del(pool_redis_key)
+        multi.rpush(pool_redis_key, urls.shuffle)
+        multi.setex("#{pool_redis_key}:synced", POOL_SYNC_TTL, "1")
       end
     end
 

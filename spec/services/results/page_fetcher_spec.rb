@@ -225,14 +225,15 @@ RSpec.describe Results::PageFetcher, type: :service do
 
     context "when redirect chain exceeds maximum limit" do
       before do
-        stub_request(:get, "https://example.com/job_offer")
-          .to_return(status: 302, headers: { "Location" => "https://example.com/loop1" })
-        stub_request(:get, "https://example.com/loop1")
-          .to_return(status: 302, headers: { "Location" => "https://example.com/loop2" })
-        stub_request(:get, "https://example.com/loop2")
-          .to_return(status: 302, headers: { "Location" => "https://example.com/loop3" })
-        stub_request(:get, "https://example.com/loop3")
-          .to_return(status: 302, headers: { "Location" => "https://example.com/loop4" })
+        redirect_urls = [target_url] +
+                        (1..Results::StreamingPageFetcher::MAX_REDIRECTS).map do |index|
+                          "https://example.com/loop#{index}"
+                        end
+
+        redirect_urls.each_with_index do |url, index|
+          next_url = "https://example.com/loop#{index + 1}"
+          stub_request(:get, url).to_return(status: 302, headers: { "Location" => next_url })
+        end
       end
 
       it "halts and returns error status" do

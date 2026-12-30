@@ -1,9 +1,7 @@
 # frozen_string_literal: true
 
 module Results
-  # Shared page-fetch and verdict logic for persisted campaign results and
-  # transient Quick Search results. Queueing, retry counters and persistence
-  # remain the responsibility of each job.
+  # Jobs own queueing, retry counters and persistence; this service fetches and grades pages.
   class PageVerifier
     Outcome = Struct.new(:attributes, :fetch_result, :retryable, keyword_init: true)
 
